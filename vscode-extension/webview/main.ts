@@ -62,9 +62,18 @@ function e(tag: string, attrs: Record<string, string> = {}, children: (Node | st
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
-let dashboard: DashboardData | null = null;
-let live: LiveCounts | null = null;
-let activeTab = 'today';
+// Restore what was shown last time so reopening the view is instant;
+// fresh data follows once the extension answers the 'ready' message.
+interface SavedState { dashboard: DashboardData | null; live: LiveCounts | null; activeTab: string; }
+const saved = vscodeApi.getState() as SavedState | undefined;
+
+let dashboard: DashboardData | null = saved?.dashboard ?? null;
+let live: LiveCounts | null = saved?.live ?? null;
+let activeTab = saved?.activeTab ?? 'today';
+
+function saveState(): void {
+  vscodeApi.setState({ dashboard, live, activeTab } satisfies SavedState);
+}
 
 // ── Render ────────────────────────────────────────────────────────────────────
 
@@ -272,6 +281,7 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     btn.classList.add('active');
     activeTab = btn.dataset['tab'] ?? 'today';
+    saveState();
     renderContent();
   });
 });
@@ -284,9 +294,17 @@ window.addEventListener('message', (event: MessageEvent<{ type: string; data?: D
   const msg = event.data;
   if (msg.type === 'dashboard' && msg.data) {
     dashboard = msg.data;
+    saveState();
     render();
   } else if (msg.type === 'live' && msg.counts) {
     live = msg.counts;
+    saveState();
     renderLiveBar();
   }
 });
+
+// Initial paint from saved state (or "Loading…"), then ask for data.
+document.querySelectorAll<HTMLButtonElement>('.tab').forEach(t =>
+  t.classList.toggle('active', t.dataset['tab'] === activeTab));
+render();
+vscodeApi.postMessage({ type: 'ready' });

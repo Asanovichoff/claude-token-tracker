@@ -19,6 +19,10 @@ function nonce(): string {
 export class TokenPanelProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'claudeTokenTracker.sidebar';
   private view?: vscode.WebviewView;
+  // Last data sent, replayed when the webview (re)loads: messages posted
+  // before it is ready, or while it is hidden, are dropped by the editor.
+  private lastDashboard?: DashboardData;
+  private lastLive?: LiveTokenCounts;
 
   constructor(private readonly extensionUri: vscode.Uri) {}
 
@@ -31,17 +35,23 @@ export class TokenPanelProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = this.buildHtml(webviewView.webview);
 
     webviewView.webview.onDidReceiveMessage((msg: { type: string }) => {
-      if (msg.type === 'refresh') {
+      if (msg.type === 'ready') {
+        if (this.lastDashboard) void webviewView.webview.postMessage({ type: 'dashboard', data: this.lastDashboard });
+        if (this.lastLive) void webviewView.webview.postMessage({ type: 'live', counts: this.lastLive });
+        vscode.commands.executeCommand('claudeTokenTracker.refresh');
+      } else if (msg.type === 'refresh') {
         vscode.commands.executeCommand('claudeTokenTracker.refresh');
       }
     });
   }
 
   async pushDashboard(data: DashboardData): Promise<void> {
+    this.lastDashboard = data;
     await this.view?.webview.postMessage({ type: 'dashboard', data });
   }
 
   async pushLiveUpdate(counts: LiveTokenCounts): Promise<void> {
+    this.lastLive = counts;
     await this.view?.webview.postMessage({ type: 'live', counts });
   }
 
