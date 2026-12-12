@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
-  openDB, queryByDate, queryRange, queryAllTime, queryTopProjects,
+  openDBForStats, queryByDate, queryRange, queryAllTime, queryTopProjects,
   queryByProject, queryAllByModel, querySession,
 } from './db.js';
-import { calcCost } from './pricing.js';
+import { UsageTotals } from '../shared/usage.js';
 
 function fmt(n) {
   if (n === null || n === undefined) return '—';
@@ -38,18 +38,19 @@ function col(s, w, right = false) {
   return right ? str.padStart(w) : str.padEnd(w);
 }
 
-function addCostToRows(rows, modelFn) {
-  return rows.map(r => ({ ...r, cost: calcCost(modelFn(r), r.input, r.output, r.cache_create, r.cache_read) }));
+// Rows carry `cost` (USD, summed per-message costs); drop it unless asked for.
+function withCost(rows, opts) {
+  return opts.cost ? rows : rows.map(({ cost, ...r }) => r);
 }
 
-export function showToday(opts = {}) {
-  const db = openDB();
+export async function showToday(opts = {}) {
+  const db = await openDBForStats();
   const today = new Date().toISOString().slice(0, 10);
   const rows = queryByDate(db, today);
   db.close();
 
   if (opts.json) {
-    const out = opts.cost ? addCostToRows(rows, () => null) : rows;
+    const out = withCost(rows, opts);
     console.log(JSON.stringify(out, null, 2));
     return;
   }
@@ -72,9 +73,8 @@ export function showToday(opts = {}) {
   for (const r of rows) {
     let costStr = '';
     if (opts.cost) {
-      const c = calcCost(null, r.input, r.output, r.cache_create, r.cache_read);
-      tCost += c.total;
-      costStr = ` ${col(fmtCost(c.total), 10, true)}`;
+      tCost += r.cost ?? 0;
+      costStr = ` ${col(fmtCost(r.cost), 10, true)}`;
     }
     console.log(
       `${col(shortPath(r.project_path), 40)} ` +
@@ -101,8 +101,8 @@ export function showToday(opts = {}) {
   console.log();
 }
 
-export function showWeek(opts = {}) {
-  const db = openDB();
+export async function showWeek(opts = {}) {
+  const db = await openDBForStats();
   const today = new Date();
   const from = new Date(today);
   from.setDate(today.getDate() - 6);
@@ -110,7 +110,7 @@ export function showWeek(opts = {}) {
   db.close();
 
   if (opts.json) {
-    const out = opts.cost ? addCostToRows(rows, () => null) : rows;
+    const out = withCost(rows, opts);
     console.log(JSON.stringify(out, null, 2));
     return;
   }
@@ -133,9 +133,8 @@ export function showWeek(opts = {}) {
   for (const r of rows) {
     let costStr = '';
     if (opts.cost) {
-      const c = calcCost(null, r.input, r.output, r.cache_create, r.cache_read);
-      tCost += c.total;
-      costStr = ` ${col(fmtCost(c.total), 10, true)}`;
+      tCost += r.cost ?? 0;
+      costStr = ` ${col(fmtCost(r.cost), 10, true)}`;
     }
     console.log(
       `${col(r.date, 12)} ` +
@@ -161,18 +160,15 @@ export function showWeek(opts = {}) {
   console.log();
 }
 
-export function showAllTime(opts = {}) {
-  const db = openDB();
+export async function showAllTime(opts = {}) {
+  const db = await openDBForStats();
   const totals = queryAllTime(db);
   const projects = queryTopProjects(db, 10);
   db.close();
 
   if (opts.json) {
-    const out = { totals, projects };
-    if (opts.cost) {
-      out.totals = { ...totals, cost: calcCost(null, totals?.input, totals?.output, totals?.cache_create, totals?.cache_read) };
-      out.projects = addCostToRows(projects, () => null);
-    }
+    const [t] = withCost([totals ?? {}], opts);
+    const out = { totals: t, projects: withCost(projects, opts) };
     console.log(JSON.stringify(out, null, 2));
     return;
   }
@@ -193,8 +189,7 @@ export function showAllTime(opts = {}) {
   console.log(`  Cache reads:  ${BOLD(fmt(totals.cache_read))}`);
   console.log(`  Cache creates:${BOLD(fmt(totals.cache_create))}`);
   if (opts.cost) {
-    const c = calcCost(null, totals.input, totals.output, totals.cache_create, totals.cache_read);
-    console.log(`  Est. cost:    ${BOLD(fmtCost(c.total))}  (input ${fmtCost(c.input)} + output ${fmtCost(c.output)} + cache ${fmtCost(c.cacheCreate + c.cacheRead)})`);
+    console.log(`  Est. cost:    ${BOLD(fmtCost(totals.cost))}  (API-equivalent)`);
   }
 
   if (projects.length) {
@@ -208,8 +203,7 @@ export function showAllTime(opts = {}) {
     for (const p of projects) {
       let costStr = '';
       if (opts.cost) {
-        const c = calcCost(null, p.input, p.output, p.cache_create, p.cache_read);
-        costStr = ` ${col(fmtCost(c.total), 10, true)}`;
+        costStr = ` ${col(fmtCost(p.cost), 10, true)}`;
       }
       console.log(
         `${col(shortPath(p.project_path), 44)} ` +
@@ -222,14 +216,14 @@ export function showAllTime(opts = {}) {
   console.log();
 }
 
-export function showProject(projectPath, opts = {}) {
+export async function showProject(projectPath, opts = {}) {
   const resolved = projectPath.replace(/^~/, homedir());
-  const db = openDB();
+  const db = await openDBForStats();
   const rows = queryByProject(db, resolved);
   db.close();
 
   if (opts.json) {
-    const out = opts.cost ? addCostToRows(rows, r => r.model) : rows;
+    const out = withCost(rows, opts);
     console.log(JSON.stringify(out, null, 2));
     return;
   }
@@ -253,9 +247,8 @@ export function showProject(projectPath, opts = {}) {
   for (const r of rows) {
     let costStr = '';
     if (opts.cost) {
-      const c = calcCost(r.model, r.input, r.output, r.cache_create, r.cache_read);
-      tCost += c.total;
-      costStr = ` ${col(fmtCost(c.total), 10, true)}`;
+      tCost += r.cost ?? 0;
+      costStr = ` ${col(fmtCost(r.cost), 10, true)}`;
     }
     const replayStr = r.transcript_path ? GRN('yes') : DIM('no');
     console.log(
@@ -281,13 +274,13 @@ export function showProject(projectPath, opts = {}) {
   console.log();
 }
 
-export function showByModel(opts = {}) {
-  const db = openDB();
+export async function showByModel(opts = {}) {
+  const db = await openDBForStats();
   const rows = queryAllByModel(db);
   db.close();
 
   if (opts.json) {
-    const out = opts.cost ? addCostToRows(rows, r => r.model) : rows;
+    const out = withCost(rows, opts);
     console.log(JSON.stringify(out, null, 2));
     return;
   }
@@ -310,9 +303,8 @@ export function showByModel(opts = {}) {
   for (const r of rows) {
     let costStr = '';
     if (opts.cost) {
-      const c = calcCost(r.model, r.input, r.output, r.cache_create, r.cache_read);
-      tCost += c.total;
-      costStr = ` ${col(fmtCost(c.total), 10, true)}`;
+      tCost += r.cost ?? 0;
+      costStr = ` ${col(fmtCost(r.cost), 10, true)}`;
     }
     console.log(
       `${col(r.model ?? '—', 32)} ` +
@@ -330,8 +322,8 @@ export function showByModel(opts = {}) {
   console.log();
 }
 
-export function showReplay(sessionId) {
-  const db = openDB();
+export async function showReplay(sessionId) {
+  const db = await openDBForStats();
   const session = querySession(db, sessionId);
   db.close();
 
@@ -352,27 +344,14 @@ export function showReplay(sessionId) {
     process.exit(1);
   }
 
-  const seenIds = new Set();
+  const totals = new UsageTotals();
   const turns = [];
-
   for (const line of content.split('\n')) {
     if (!line.trim()) continue;
     let obj;
     try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.isSidechain === true) continue;
-    if (obj.type !== 'assistant') continue;
-    const msg = obj.message;
-    if (!msg?.usage || !msg.stop_reason) continue;
-    if (msg.model === '<synthetic>') continue;
-    const msgId = msg.id;
-    if (msgId && seenIds.has(msgId)) continue;
-    if (msgId) seenIds.add(msgId);
-    turns.push({
-      input:       msg.usage.input_tokens                    ?? 0,
-      output:      msg.usage.output_tokens                   ?? 0,
-      cacheCreate: msg.usage.cache_creation_input_tokens     ?? 0,
-      cacheRead:   msg.usage.cache_read_input_tokens         ?? 0,
-    });
+    const u = totals.add(obj);
+    if (u) turns.push(u);
   }
 
   console.log(BOLD(`\nSession ${sessionId.slice(0, 8)}…  ${shortPath(session.project_path)}`));
@@ -384,7 +363,7 @@ export function showReplay(sessionId) {
     return;
   }
 
-  console.log(BOLD(`${'TURN'.padStart(4)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)} ${'CUMUL IN'.padStart(10)} ${'CUMUL OUT'.padStart(10)}`));
+  console.log(BOLD(`${'TURN'.padStart(4)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)} ${'CUMUL IN'.padStart(10)} ${'CUMUL OUT'.padStart(10)} ${'COST'.padStart(10)}`));
   console.log(HR);
 
   let cumulIn = 0, cumulOut = 0;
@@ -398,11 +377,12 @@ export function showReplay(sessionId) {
       `${GRN(col(fmt(t.output), 9, true))} ` +
       `${col(fmt(t.cacheRead), 9, true)} ` +
       `${col(fmt(cumulIn), 10, true)} ` +
-      `${col(fmt(cumulOut), 10, true)}`,
+      `${col(fmt(cumulOut), 10, true)} ` +
+      `${col(fmtCost(t.cost), 10, true)}`,
     );
   }
 
   console.log(HR);
-  console.log(DIM(`  ${turns.length} API call${turns.length === 1 ? '' : 's'}`));
+  console.log(DIM(`  ${turns.length} API call${turns.length === 1 ? '' : 's'} · ${fmtCost(totals.cost)} (API-equivalent)`));
   console.log();
 }

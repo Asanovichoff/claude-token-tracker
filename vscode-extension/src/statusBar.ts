@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import { calcCost } from './pricing';
 import { LiveTokenCounts } from './transcriptWatcher';
 
 function fmtTokens(n: number): string {
@@ -31,17 +30,9 @@ export class TokenStatusBar implements vscode.Disposable {
       return;
     }
 
-    const cost = calcCost(
-      counts.model,
-      counts.inputTokens,
-      counts.outputTokens,
-      counts.cacheCreateTokens,
-      counts.cacheReadTokens,
-    );
-
     const totalIn = counts.inputTokens + counts.cacheReadTokens;
     const tokStr = fmtTokens(totalIn);
-    const costStr = fmtCost(cost.total);
+    const costStr = fmtCost(counts.costUsd);
 
     switch (format) {
       case 'tokens': this.item.text = `$(chip) ${tokStr}`; break;
@@ -54,7 +45,8 @@ export class TokenStatusBar implements vscode.Disposable {
       `Input:      ${fmtTokens(counts.inputTokens)}`,
       `Output:     ${fmtTokens(counts.outputTokens)}`,
       `Cache read: ${fmtTokens(counts.cacheReadTokens)}`,
-      `Cost:       ${fmtCost(cost.total)}`,
+      `Cache write: ${fmtTokens(counts.cacheCreateTokens)}`,
+      `Cost (API-equivalent): ${fmtCost(counts.costUsd)}`,
       counts.model ? `Model: ${counts.model}` : '',
     ].filter(Boolean).join('\n');
   }

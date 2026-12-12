@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { TRACKER_DIR } from './paths';
 import { DatabaseSync } from 'node:sqlite';
-import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel } from './db';
+import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel, backfillCosts, hasUnknownCosts } from './db';
 import { SessionIndex } from './sessionDiscovery';
 import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
 import { HookManager } from './hookManager';
@@ -176,10 +176,23 @@ export function activate(context: vscode.ExtensionContext): void {
     { dispose: () => { try { db.close(); } catch {} } },
   );
 
+  // Fill in costs for sessions recorded before per-message costs were stored
+  // (or by an older hook). Reads transcripts, so it runs in the background.
+  let backfilling = false;
+  function maybeBackfill(): void {
+    if (backfilling || !hasUnknownCosts(db)) return;
+    backfilling = true;
+    backfillCosts(db)
+      .then(n => { if (n) { log.info(`Filled in costs for ${n} session(s)`); refreshPanel(); } })
+      .catch(err => log.warn(`Cost backfill failed: ${err}`))
+      .finally(() => { backfilling = false; });
+  }
+
   // Initial load
   rebuildIndex();
   refreshSession();
   refreshPanel();
+  maybeBackfill();
 
 
   // Refresh the panel soon after the Stop hook writes to the DB (after every turn)
@@ -198,6 +211,7 @@ export function activate(context: vscode.ExtensionContext): void {
     index?.rescan();
     refreshSession();
     refreshPanel();
+    maybeBackfill();
   }, 30_000);
   context.subscriptions.push({ dispose: () => clearInterval(dbPollTimer) });
 }

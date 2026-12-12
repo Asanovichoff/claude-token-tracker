@@ -7,11 +7,11 @@ declare function acquireVsCodeApi(): {
   setState(state: unknown): void;
 };
 
-interface ProjectRow { project_path: string; input: number; output: number; cache_create: number; cache_read: number; sessions: number; }
-interface DayRow { date: string; input: number; output: number; cache_create: number; cache_read: number; sessions: number; projects: number; }
-interface AllTimeRow { input: number; output: number; cache_create: number; cache_read: number; sessions: number; projects: number; }
-interface ModelRow { model: string | null; input: number; output: number; cache_create: number; cache_read: number; sessions: number; }
-interface LiveCounts { sessionId: string; inputTokens: number; outputTokens: number; cacheCreateTokens: number; cacheReadTokens: number; model: string | null; turnCount: number; }
+interface ProjectRow { project_path: string; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; }
+interface DayRow { date: string; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; projects: number; }
+interface AllTimeRow { input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; projects: number; }
+interface ModelRow { model: string | null; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; }
+interface LiveCounts { sessionId: string; inputTokens: number; outputTokens: number; cacheCreateTokens: number; cacheReadTokens: number; costUsd: number; model: string | null; turnCount: number; }
 interface DashboardData { today: ProjectRow[]; week: DayRow[]; allTime: AllTimeRow | undefined; topProjects: ProjectRow[]; byModel: ModelRow[]; todayDate: string; }
 
 const vscodeApi = acquireVsCodeApi();
@@ -24,28 +24,10 @@ function fmtT(n: number): string {
   return `${n}`;
 }
 
-function fmtC(usd: number): string {
-  if (usd < 0.01) return '<$0.01';
+function fmtC(usd: number | undefined): string {
+  // !(>=) also covers undefined/NaN, e.g. state saved by an older version
+  if (!(usd !== undefined && usd >= 0.01)) return '<$0.01';
   return `$${usd.toFixed(2)}`;
-}
-
-// Simple cost calculation mirroring pricing.ts (avoid importing Node modules)
-interface Tier { match: string; input: number; output: number; cacheWrite: number; cacheRead: number; }
-const TIERS: Tier[] = [
-  { match: 'opus-4',   input: 15,   output: 75,   cacheWrite: 18.75, cacheRead: 1.50  },
-  { match: 'sonnet-4', input: 3,    output: 15,   cacheWrite: 3.75,  cacheRead: 0.30  },
-  { match: 'haiku-4',  input: 0.80, output: 4,    cacheWrite: 1.00,  cacheRead: 0.08  },
-  { match: 'opus-3',   input: 15,   output: 75,   cacheWrite: 18.75, cacheRead: 1.50  },
-  { match: 'sonnet-3', input: 3,    output: 15,   cacheWrite: 3.75,  cacheRead: 0.30  },
-  { match: 'haiku-3',  input: 0.25, output: 1.25, cacheWrite: 0.31,  cacheRead: 0.03  },
-];
-const FB: Tier = { match: '', input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.30 };
-
-function rowCost(model: string | null | undefined, row: { input: number; output: number; cache_create: number; cache_read: number }): number {
-  const t = model ? (TIERS.find(x => model.toLowerCase().includes(x.match)) ?? FB) : FB;
-  const M = 1_000_000;
-  return (row.input / M * t.input) + (row.output / M * t.output) +
-         (row.cache_create / M * t.cacheWrite) + (row.cache_read / M * t.cacheRead);
 }
 
 function shortPath(p: string): string {
@@ -99,7 +81,7 @@ function renderContent(): void {
   }
 }
 
-function projectTable(rows: ProjectRow[], model?: string | null): HTMLElement {
+function projectTable(rows: ProjectRow[]): HTMLElement {
   const wrap = document.createDocumentFragment();
 
   const thead = e('thead', {}, [
@@ -117,7 +99,7 @@ function projectTable(rows: ProjectRow[], model?: string | null): HTMLElement {
   let totalIn = 0, totalOut = 0, totalC = 0, totalCr = 0, totalSess = 0, totalCost = 0;
 
   for (const row of rows) {
-    const cost = rowCost(model, row);
+    const cost = row.cost;
     totalIn += row.input; totalOut += row.output; totalC += row.cache_create; totalCr += row.cache_read;
     totalSess += row.sessions; totalCost += cost;
     tbody.append(e('tr', {}, [
@@ -180,7 +162,7 @@ function renderWeek(d: DashboardData): HTMLElement {
 
   const tbody = document.createElement('tbody');
   for (const row of d.week) {
-    const cost = rowCost(null, row);
+    const cost = row.cost;
     tbody.append(e('tr', {}, [
       e('td', {}, [row.date]),
       e('td', {}, [`${row.sessions}`]),
@@ -203,7 +185,7 @@ function renderAllTime(d: DashboardData): HTMLElement {
 
   if (d.allTime) {
     const at = d.allTime;
-    const cost = rowCost(null, at);
+    const cost = at.cost;
     const grid = e('div', { class: 'stat-grid' }, [
       e('div', { class: 'stat-card' }, [e('div', { class: 'label' }, ['Sessions']), e('div', { class: 'value' }, [`${at.sessions}`])]),
       e('div', { class: 'stat-card' }, [e('div', { class: 'label' }, ['Projects']), e('div', { class: 'value' }, [`${at.projects}`])]),
@@ -244,7 +226,7 @@ function renderByModel(d: DashboardData): HTMLElement {
 
   const tbody = document.createElement('tbody');
   for (const row of d.byModel) {
-    const cost = rowCost(row.model, row);
+    const cost = row.cost;
     tbody.append(e('tr', {}, [
       e('td', { title: row.model ?? 'unknown' }, [row.model ?? 'unknown']),
       e('td', {}, [`${row.sessions}`]),
@@ -268,8 +250,7 @@ function renderLiveBar(): void {
   }
   bar.classList.remove('hidden');
   const totalIn = live.inputTokens + live.cacheReadTokens;
-  const cost = live.inputTokens / 1e6 * 3 + live.outputTokens / 1e6 * 15 +
-               live.cacheCreateTokens / 1e6 * 3.75 + live.cacheReadTokens / 1e6 * 0.30;
+  const cost = live.costUsd ?? 0;
   bar.innerHTML = `<span><span class="live-dot"></span>Live session</span>
     <span>${fmtT(totalIn)} in · ${fmtT(live.outputTokens)} out · ${fmtC(cost)}</span>`;
 }

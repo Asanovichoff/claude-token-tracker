@@ -94,15 +94,9 @@ The extension and the [CLI tool](https://github.com/Asanovichoff/claude-token-tr
 
 ## Cost estimation
 
-Costs are approximated using published per-million-token rates:
+Costs are computed per API response, from that response's model and usage, using the rates on the [Claude pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for Claude 3 through the Claude 5 family. They account for 5-minute vs 1-hour cache writes, Claude Haiku 5.5's long-prompt rates, fast mode and US-only inference. They are **API-equivalent**: on a Claude subscription you don't pay per token.
 
-| Model family | Input | Output | Cache write | Cache read |
-|---|---|---|---|---|
-| claude-opus-4 | $15 | $75 | $18.75 | $1.50 |
-| claude-sonnet-4 | $3 | $15 | $3.75 | $0.30 |
-| claude-haiku-4 | $0.80 | $4 | $1.00 | $0.08 |
-
-Actual costs may vary — check [anthropic.com/pricing](https://anthropic.com/pricing) for the latest rates.
+Sessions recorded before costs were stored are filled in automatically when the extension starts. See the [main README](../README.md#cost-estimation) for details.
 
 ---
 

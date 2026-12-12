@@ -9,24 +9,24 @@ const opts    = { json: flags.has('--json'), cost: flags.has('--cost') };
 const cmd = args[0] ?? 'today';
 
 if (flags.has('--by-model')) {
-  showByModel(opts);
+  await showByModel(opts);
 } else if (cmd === 'replay') {
   const sessionId = args[1];
   if (!sessionId) {
     console.error('Usage: claude-tokens replay <session-id>');
     process.exit(1);
   }
-  showReplay(sessionId);
+  await showReplay(sessionId);
 } else {
   switch (cmd) {
     case 'today':
-      showToday(opts);
+      await showToday(opts);
       break;
     case 'week':
-      showWeek(opts);
+      await showWeek(opts);
       break;
     case 'all':
-      showAllTime(opts);
+      await showAllTime(opts);
       break;
     case 'project': {
       const path = args[1];
@@ -34,7 +34,7 @@ if (flags.has('--by-model')) {
         console.error('Usage: claude-tokens project <path>');
         process.exit(1);
       }
-      showProject(path, opts);
+      await showProject(path, opts);
       break;
     }
     default:
