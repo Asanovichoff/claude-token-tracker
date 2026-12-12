@@ -83,9 +83,15 @@ export class TranscriptWatcher implements vscode.Disposable {
       const chunkSize = fileSize - this.byteOffset;
       const buf = Buffer.alloc(chunkSize);
       const read = fs.readSync(fd, buf, 0, chunkSize, this.byteOffset);
-      this.byteOffset += read;
 
-      const text = buf.subarray(0, read).toString('utf8');
+      // Only consume complete lines: Claude Code may be mid-write, and a
+      // partial last line would otherwise fail to parse and be skipped forever.
+      // Its bytes stay unread until the rest of the line arrives.
+      const lastNl = buf.subarray(0, read).lastIndexOf(0x0a);
+      if (lastNl < 0) return;
+      this.byteOffset += lastNl + 1;
+
+      const text = buf.subarray(0, lastNl).toString('utf8');
       const lines = text.split('\n');
 
       let changed = false;
