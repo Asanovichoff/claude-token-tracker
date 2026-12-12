@@ -1,16 +1,18 @@
 {
+  // Type-checking only: esbuild (esbuild.mjs) does the actual build and
+  // bundling, so module settings follow the bundler, and nothing is emitted.
+  // Run with `npm run typecheck` (also checks webview/ via its own config).
   "compilerOptions": {
-    "module": "Node16",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "target": "ES2022",
     "lib": ["ES2022"],
-    "outDir": "./out",
-    "rootDir": "./src",
+    "types": ["node"],
     "strict": true,
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
-    "moduleResolution": "node16",
-    "ignoreDeprecations": "6.0"
+    "noEmit": true
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "webview"]
+  "include": ["src/**/*.ts"]
 }

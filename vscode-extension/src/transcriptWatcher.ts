@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as vscode from 'vscode';
+import { SessionUsage, sessionSideFiles, type FileState, type ModelUsage } from '../../shared/session.js';
 
 export interface LiveTokenCounts {
   sessionId: string;
@@ -7,21 +8,67 @@ export interface LiveTokenCounts {
   outputTokens: number;
   cacheCreateTokens: number;
   cacheReadTokens: number;
-  model: string | null;
-  turnCount: number;
+  costUsd: number;
+  model: string | null;     // most expensive model in the session
+  turnCount: number;        // API calls counted
+  models: ModelUsage[];     // per-model breakdown, most expensive first
 }
 
-function emptyLive(sessionId: string): LiveTokenCounts {
-  return { sessionId, inputTokens: 0, outputTokens: 0, cacheCreateTokens: 0, cacheReadTokens: 0, model: null, turnCount: 0 };
+function snapshot(sessionId: string, usage: SessionUsage): LiveTokenCounts {
+  const t = usage.totals();
+  return {
+    sessionId,
+    inputTokens: t.input, outputTokens: t.output,
+    cacheCreateTokens: t.cacheCreate, cacheReadTokens: t.cacheRead,
+    costUsd: t.cost, model: t.model, turnCount: t.calls,
+    models: usage.models(),
+  };
 }
 
+// Incremental reader for one JSONL file: consumes only complete lines.
+class TailedFile {
+  private offset = 0;
+  readonly state: FileState = { model: null };
+  constructor(readonly path: string, readonly main: boolean) {}
+
+  // Feed new complete lines to `usage`; returns whether its totals changed.
+  read(usage: SessionUsage): boolean {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(this.path, 'r');
+      const size = fs.fstatSync(fd).size;
+      if (size <= this.offset) return false;
+      const buf = Buffer.alloc(size - this.offset);
+      const read = fs.readSync(fd, buf, 0, buf.length, this.offset);
+      // Claude Code may be mid-write: leave a partial last line for next time.
+      const lastNl = buf.subarray(0, read).lastIndexOf(0x0a);
+      if (lastNl < 0) return false;
+      this.offset += lastNl + 1;
+      let changed = false;
+      for (const line of buf.subarray(0, lastNl).toString('utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try { if (usage.add(JSON.parse(line), this.state, this.main)) changed = true; } catch {}
+      }
+      return changed;
+    } catch {
+      return false;   // file may not exist yet or be locked
+    } finally {
+      if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+    }
+  }
+}
+
+// Live usage of one session: its main transcript (watched, plus polled as a
+// fallback) and its subagent / background-call logs (polled; new files are
+// picked up as they appear). Same accounting as the Stop hook.
 export class TranscriptWatcher implements vscode.Disposable {
   private fsWatcher: fs.FSWatcher | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private byteOffset = 0;
-  private seenMessageIds = new Set<string>();
-  private live: LiveTokenCounts = emptyLive('');
+  private usage = new SessionUsage();
+  private sessionId = '';
   private transcriptPath = '';
+  private main: TailedFile | null = null;
+  private side = new Map<string, TailedFile>();
   private pending = false;
 
   constructor(
@@ -29,94 +76,58 @@ export class TranscriptWatcher implements vscode.Disposable {
     private readonly onUpdate: (counts: LiveTokenCounts) => void,
   ) {}
 
-  start(transcriptPath: string, startLineCount: number, sessionId: string): void {
+  start(transcriptPath: string, sessionId: string): void {
     this.stop();
 
     this.transcriptPath = transcriptPath;
-    this.live = emptyLive(sessionId);
-    this.seenMessageIds = new Set();
-    // Start reading from the beginning — we accumulate in-memory for the live view.
-    // The DB already holds the historical part up to startLineCount; we reparse from 0
-    // so the live bar shows the full current-session total (same as what the hook will persist).
-    this.byteOffset = 0;
+    this.sessionId = sessionId;
+    this.usage = new SessionUsage();
+    this.main = new TailedFile(transcriptPath, true);
+    this.side = new Map();
 
-    // Initial parse of entire file
-    this.readNewBytes();
+    // Initial read of everything; always emit so the UI switches to this
+    // session even before it has any responses.
+    this.readNew();
+    this.onUpdate(snapshot(this.sessionId, this.usage));
 
-    // fs.watch fires on every write — instant update on macOS (kqueue)
+    // fs.watch fires on every write to the main transcript
     try {
       this.fsWatcher = fs.watch(transcriptPath, { persistent: false }, (event) => {
         if (event === 'change' && !this.pending) {
           this.pending = true;
           // Small debounce: Claude Code streams many small writes per turn
-          setTimeout(() => { this.pending = false; this.readNewBytes(); }, 150);
+          setTimeout(() => { this.pending = false; this.update(); }, 150);
         }
       });
     } catch {}
 
-    // Polling fallback (handles edge cases where fs.watch is unreliable)
-    this.pollTimer = setInterval(() => this.readNewBytes(), this.pollIntervalMs);
+    // Polling: fallback for the main transcript, and the side files
+    this.pollTimer = setInterval(() => this.update(), this.pollIntervalMs);
   }
 
   stop(): void {
     if (this.fsWatcher) { try { this.fsWatcher.close(); } catch {} this.fsWatcher = null; }
     if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
     this.transcriptPath = '';
+    this.main = null;
   }
 
   dispose(): void {
     this.stop();
   }
 
-  private readNewBytes(): void {
-    if (!this.transcriptPath) return;
+  private update(): void {
+    if (this.readNew()) this.onUpdate(snapshot(this.sessionId, this.usage));
+  }
 
-    let fd: number | undefined;
-    try {
-      fd = fs.openSync(this.transcriptPath, 'r');
-      const stat = fs.fstatSync(fd);
-      const fileSize = stat.size;
-      if (fileSize <= this.byteOffset) return;
-
-      const chunkSize = fileSize - this.byteOffset;
-      const buf = Buffer.alloc(chunkSize);
-      const read = fs.readSync(fd, buf, 0, chunkSize, this.byteOffset);
-      this.byteOffset += read;
-
-      const text = buf.subarray(0, read).toString('utf8');
-      const lines = text.split('\n');
-
-      let changed = false;
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let obj: Record<string, unknown>;
-        try { obj = JSON.parse(line); } catch { continue; }
-
-        if (obj['isSidechain'] === true) continue;
-        if (obj['type'] !== 'assistant') continue;
-        const msg = obj['message'] as Record<string, unknown> | undefined;
-        if (!msg?.['usage'] || !msg['stop_reason']) continue;
-        if (msg['model'] === '<synthetic>') continue;
-
-        const msgId = msg['id'] as string | undefined;
-        if (msgId && this.seenMessageIds.has(msgId)) continue;
-        if (msgId) this.seenMessageIds.add(msgId);
-
-        this.live.model ??= msg['model'] as string ?? null;
-        const usage = msg['usage'] as Record<string, number>;
-        this.live.inputTokens       += usage['input_tokens']                ?? 0;
-        this.live.outputTokens      += usage['output_tokens']               ?? 0;
-        this.live.cacheCreateTokens += usage['cache_creation_input_tokens'] ?? 0;
-        this.live.cacheReadTokens   += usage['cache_read_input_tokens']     ?? 0;
-        this.live.turnCount++;
-        changed = true;
-      }
-
-      if (changed) this.onUpdate({ ...this.live });
-    } catch {
-      // File may not exist yet or be locked — silently ignore
-    } finally {
-      if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+  private readNew(): boolean {
+    if (!this.main) return false;
+    let changed = this.main.read(this.usage);
+    for (const path of sessionSideFiles(this.transcriptPath)) {
+      let f = this.side.get(path);
+      if (!f) this.side.set(path, f = new TailedFile(path, false));
+      if (f.read(this.usage)) changed = true;
     }
+    return changed;
   }
 }

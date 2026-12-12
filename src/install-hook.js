@@ -3,7 +3,7 @@
 // Idempotent: running install twice does not duplicate the hook.
 // Usage: node src/install-hook.js <settings-path> <hook-command>
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const [, , settingsPath, hookCmd] = process.argv;
@@ -14,10 +14,18 @@ if (!settingsPath || !hookCmd) {
 }
 
 let settings = {};
-try {
-  settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
-} catch {
-  // File doesn't exist yet or is empty — start fresh
+if (existsSync(settingsPath)) {
+  const text = readFileSync(settingsPath, 'utf8');
+  if (text.trim()) {
+    try {
+      settings = JSON.parse(text);
+    } catch (err) {
+      // Never overwrite a settings file we can't parse: it would lose the user's settings.
+      console.error(`claude-token-tracker: ${settingsPath} is not valid JSON (${err.message}).`);
+      console.error('Fix the file, then run ./install.sh again. Nothing was changed.');
+      process.exit(1);
+    }
+  }
 }
 
 settings.hooks ??= {};
@@ -38,5 +46,8 @@ settings.hooks.Stop.push({
 });
 
 mkdirSync(dirname(settingsPath), { recursive: true });
-writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+// Write via a temp file + rename so a crash can't leave a truncated file
+const tmp = `${settingsPath}.${process.pid}.tmp`;
+writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+renameSync(tmp, settingsPath);
 console.log(`claude-token-tracker: Stop hook registered in ${settingsPath}`);

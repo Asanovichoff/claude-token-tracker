@@ -10,39 +10,53 @@ Track every token you spend with Claude Code without leaving VSCode. The extensi
 
 ## Install
 
-Search **"Claude Code Token Tracker"** in the VSCode Extensions sidebar (`Cmd+Shift+X` / `Ctrl+Shift+X`) and click **Install**.
+The extension is not published to a marketplace yet. Build it and install the `.vsix` package:
 
-Or install from the terminal:
 ```bash
-code --install-extension claude-token-tracker.claude-code-token-tracker
+git clone https://github.com/Asanovichoff/claude-token-tracker.git
+cd claude-token-tracker/vscode-extension
+npm ci
+npx vsce package          # produces claude-code-token-tracker-1.0.0.vsix
 ```
 
-That's it — no manual setup required. The extension automatically registers a Stop hook in `~/.claude/settings.json` when it first activates.
+Then install it into your editor:
+
+```bash
+code --install-extension claude-code-token-tracker-1.0.0.vsix     # VSCode
+cursor --install-extension claude-code-token-tracker-1.0.0.vsix   # Cursor
+```
+
+Or use **Extensions → `…` → Install from VSIX…** in either editor, then reload the window.
+
+No manual setup is required after that. The extension registers a Stop hook in `~/.claude/settings.json` when it first activates, so usage is recorded after every Claude Code turn, including sessions run in a terminal while the editor is closed.
+
+The hook stays registered until you uninstall the extension; the editor then removes it. Updating the extension replaces the old version's hook. With the extension installed in several editors (say VS Code and Cursor), each registers its own hook; they record the same data, and uninstalling from one editor leaves the others' hooks in place. If `settings.json` isn't valid JSON, the extension leaves it untouched and shows a warning instead of registering the hook. Your recorded usage in `~/.claude/token-tracker/` is kept after uninstalling.
 
 ---
 
 ## What you get
 
 ### Status bar — live token count
-The bottom-right corner of your VSCode window shows the current session's token usage, updating as Claude responds:
+The bottom-right corner of your editor window shows the token usage of the Claude Code session you are looking at, updating as Claude responds:
 
 ```
 ⬡ 1.4M · $0.87
 ```
 
-Click it to open the sidebar panel.
+With several Claude Code tabs open, the status bar follows whichever tab is selected. Hover over it for a per-model breakdown; click it to open the sidebar panel.
 
 ### Sidebar panel — full history
-Click the icon in the activity bar to open the **Token Usage** sidebar with four tabs:
+Click the icon in the activity bar to open the **Token Usage** sidebar with five tabs:
 
 | Tab | Shows |
 |-----|-------|
+| **Session** | The session the status bar follows, per model (calls, tokens, cost), updating live |
 | **Today** | Today's usage grouped by project |
 | **Week** | Last 7 days grouped by date |
 | **All Time** | Lifetime totals + top 10 projects |
-| **By Model** | Breakdown by Claude model used |
+| **By Model** | All-time usage per model: sessions, calls, input, cache writes, cache reads and output, with what each costs |
 
-Each view shows input tokens, output tokens, cache reads, and estimated USD cost.
+Each view shows input tokens, output tokens, cache reads, and estimated USD cost. Usage includes subagents and Claude Code's background calls; rows marked `*` come from Claude Code's own running totals, which also cover calls it doesn't log. See [Per-model usage](../README.md#per-model-usage). Sessions from before the extension was installed are imported from their transcripts when it starts and every five minutes after (see [Sessions from before the hook was installed](../README.md#sessions-from-before-the-hook-was-installed)).
 
 ### Live session bar
 At the bottom of the sidebar a live bar pulses green during an active Claude Code session, showing running totals that update turn-by-turn — before the session even ends.
@@ -51,7 +65,7 @@ At the bottom of the sidebar a live bar pulses green during an active Claude Cod
 
 ## Requirements
 
-- VSCode 1.94 or later
+- VSCode 1.94 or later, or Cursor
 - [Claude Code](https://claude.ai/code) installed and used at least once in the current workspace
 - Node.js 22.5+ (only needed for the Stop hook subprocess — not for the extension itself)
 
@@ -59,11 +73,13 @@ At the bottom of the sidebar a live bar pulses green during an active Claude Cod
 
 ## How it works
 
-1. When VSCode opens, the extension finds the most recently active Claude Code session for your current workspace by scanning `~/.claude/projects/`
+1. The extension finds the Claude Code session to show by scanning `~/.claude/projects/` for this workspace's transcripts:
+   - If a Claude Code editor tab is selected, it picks the transcript whose session title matches that tab's title.
+   - Otherwise (Claude Code in the sidebar, or a new session that has no title yet), it picks the transcript written most recently.
 2. It watches that session's JSONL transcript file with `fs.watch` for instant updates as Claude writes new responses
 3. Token counts are parsed from assistant messages using the same deduplication logic Claude Code uses internally
-4. When a session ends, Claude Code fires the Stop hook — a small bundled Node.js script that persists the final totals to `~/.claude/token-tracker/usage.db`
-5. The sidebar panel reads from the database and refreshes every 30 seconds, or immediately when you click **Refresh**
+4. After every Claude Code turn, the Stop hook (a small bundled Node.js script) persists the session's totals to `~/.claude/token-tracker/usage.db`
+5. The sidebar panel refreshes as soon as the hook writes to the database, with a 30-second refresh as a backup, or immediately when you click **Refresh**
 
 The extension and the [CLI tool](https://github.com/Asanovichoff/claude-token-tracker) share the same database — if you use both, your history is always in sync.
 
@@ -81,15 +97,9 @@ The extension and the [CLI tool](https://github.com/Asanovichoff/claude-token-tr
 
 ## Cost estimation
 
-Costs are approximated using published per-million-token rates:
+Costs are computed per API response, from that response's model and usage, using the rates on the [Claude pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for Claude 3 through the Claude 5 family. They account for 5-minute vs 1-hour cache writes, Claude Haiku 5.5's long-prompt rates, fast mode and US-only inference. They are **API-equivalent**: on a Claude subscription you don't pay per token.
 
-| Model family | Input | Output | Cache write | Cache read |
-|---|---|---|---|---|
-| claude-opus-4 | $15 | $75 | $18.75 | $1.50 |
-| claude-sonnet-4 | $3 | $15 | $3.75 | $0.30 |
-| claude-haiku-4 | $0.80 | $4 | $1.00 | $0.08 |
-
-Actual costs may vary — check [anthropic.com/pricing](https://anthropic.com/pricing) for the latest rates.
+Sessions recorded before costs were stored are filled in automatically when the extension starts. See the [main README](../README.md#cost-estimation) for details.
 
 ---
 

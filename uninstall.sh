@@ -13,8 +13,9 @@ if [ -f "$SETTINGS" ]; then
     const fs = require('fs');
     const path = '$SETTINGS';
     const hookCmd = '$HOOK_CMD';
-    let s = {};
-    try { s = JSON.parse(fs.readFileSync(path, 'utf8')); } catch {}
+    let s;
+    try { s = JSON.parse(fs.readFileSync(path, 'utf8')); }
+    catch { console.log('Could not parse ' + path + ' — remove the hook manually.'); process.exit(0); }
     if (s.hooks?.Stop) {
       s.hooks.Stop = s.hooks.Stop.filter(e =>
         !e?.hooks?.some(h => h?.command === hookCmd)
@@ -22,7 +23,9 @@ if [ -f "$SETTINGS" ]; then
       if (!s.hooks.Stop.length) delete s.hooks.Stop;
       if (!Object.keys(s.hooks).length) delete s.hooks;
     }
-    fs.writeFileSync(path, JSON.stringify(s, null, 2) + '\n', 'utf8');
+    const tmp = path + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, path);
     console.log('Hook removed from ' + path);
   " 2>/dev/null || echo "Could not update settings.json — remove the hook manually."
 fi
