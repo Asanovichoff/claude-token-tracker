@@ -1,16 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
-  openDB, rebuildSessions, queryByDate, queryRange, queryAllTime, queryTopProjects,
+  openDB, syncSessions, queryByDate, queryRange, queryAllTime, queryTopProjects,
   queryByProject, queryAllByModel, querySession, querySessionModels,
 } from './db.js';
 import { UsageTotals } from '../shared/usage.js';
 import { readSessionUsage } from '../shared/session.js';
 
-// Open the DB with sessions from older versions rebuilt (per-model usage, costs).
+// Open the DB with sessions from older versions rebuilt and untracked
+// sessions imported from ~/.claude/projects.
 async function openDBForStats() {
   const db = openDB();
-  await rebuildSessions(db);
+  await syncSessions(db);
   return db;
 }
 

@@ -177,6 +177,12 @@ A newer model the table doesn't know yet is priced like the newest known model o
 
 Sessions recorded by older versions, before costs were stored, are filled in automatically the next time you run `claude-tokens` (or the extension starts): from the session's transcript when it still exists, otherwise estimated from its token totals.
 
+## Sessions from before the hook was installed
+
+The hook only records sessions that end a turn while it is registered. Transcripts already in `~/.claude/projects/` for sessions the database doesn't have — from before installation, or from Claude Code running where the hook wasn't registered — are imported automatically when you run `claude-tokens`, and by the extension when it starts and every five minutes. An imported session gets its project from the transcript, its date from its last message, and the same per-model counts the hook would have recorded. Transcripts with no API calls are remembered and skipped until they change.
+
+Claude Code deletes transcripts older than `cleanupPeriodDays` (30 days by default), so sessions older than that can't be imported.
+
 ## Per-model usage
 
 Every session is broken down by model, the way Claude Code's own `/cost` does. After each turn the hook recounts the whole session from every file Claude Code writes for it:

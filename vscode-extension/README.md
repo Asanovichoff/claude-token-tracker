@@ -56,7 +56,7 @@ Click the icon in the activity bar to open the **Token Usage** sidebar with five
 | **All Time** | Lifetime totals + top 10 projects |
 | **By Model** | All-time usage per model, across every session that used it |
 
-Each view shows input tokens, output tokens, cache reads, and estimated USD cost. Usage includes subagents and Claude Code's background calls; rows marked `*` come from Claude Code's own running totals, which also cover calls it doesn't log. See [Per-model usage](../README.md#per-model-usage).
+Each view shows input tokens, output tokens, cache reads, and estimated USD cost. Usage includes subagents and Claude Code's background calls; rows marked `*` come from Claude Code's own running totals, which also cover calls it doesn't log. See [Per-model usage](../README.md#per-model-usage). Sessions from before the extension was installed are imported from their transcripts when it starts and every five minutes after (see [Sessions from before the hook was installed](../README.md#sessions-from-before-the-hook-was-installed)).
 
 ### Live session bar
 At the bottom of the sidebar a live bar pulses green during an active Claude Code session, showing running totals that update turn-by-turn — before the session even ends.

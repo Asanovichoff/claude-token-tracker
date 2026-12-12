@@ -6,6 +6,8 @@ export class SessionUsage {
   counted: Map<string, Tokens & { calls: number }>;
   reported: Map<string, Tokens> | null;
   cwd: string | null;
+  firstTimestamp: string | null;
+  lastTimestamp: string | null;
   add(entry: unknown, file: FileState, main?: boolean): boolean;
   models(): ModelUsage[];
   totals(): Tokens & { calls: number; model: string | null };

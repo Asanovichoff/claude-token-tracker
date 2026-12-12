@@ -10,13 +10,14 @@
 // rows; rebuildSessions() fills them in.
 
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { estimateCost } from './pricing.js';
 import { readSessionUsage } from './session.js';
 
 export const TRACKER_DIR = join(homedir(), '.claude', 'token-tracker');
+export const CLAUDE_PROJECTS_DIR = join(homedir(), '.claude', 'projects');
 export const DB_PATH = join(TRACKER_DIR, 'usage.db');
 
 const SCHEMA = `
@@ -53,6 +54,13 @@ const SCHEMA = `
     calls               INTEGER NOT NULL DEFAULT 0,
     source              TEXT NOT NULL,
     PRIMARY KEY (session_id, model)
+  );
+
+  -- Transcripts importSessions() found no API calls in, by size, so they
+  -- aren't re-read until they change.
+  CREATE TABLE IF NOT EXISTS import_skipped (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL
   );
 `;
 
@@ -93,10 +101,12 @@ function replaceModels(db, sessionId, models) {
  *           transcriptPath: string, mainLines: number,
  *           usage: import('./session.js').SessionUsage }} s
  *        date: omit to keep the stored date (e.g. when rebuilding old sessions)
+ *        firstSeenAt / lastUpdatedAt: default now (set from the transcript on import)
  */
 function upsertSession(db, s) {
   const t = s.usage.totals();
   const now = new Date().toISOString();
+  const lastUpdated = s.lastUpdatedAt ?? now;
   db.prepare(`
     INSERT INTO sessions
       (session_id, project_path, date, model,
@@ -117,7 +127,7 @@ function upsertSession(db, s) {
   `).run(
     s.sessionId, s.projectPath, s.date ?? now.slice(0, 10), t.model,
     t.input, t.output, t.cacheCreate, t.cacheRead, t.cost,
-    s.mainLines, s.transcriptPath, now, now,
+    s.mainLines, s.transcriptPath, s.firstSeenAt ?? now, lastUpdated,
     s.date ?? null,
   );
   replaceModels(db, s.sessionId, s.usage.models());
@@ -179,6 +189,66 @@ export async function rebuildSessions(db) {
     if (done) updated++;
   }
   return updated;
+}
+
+/**
+ * Import sessions that have a transcript in ~/.claude/projects but no row yet:
+ * sessions from before the tracker was installed, or run while its hook
+ * wasn't registered. Dated by their last activity. Claude Code deletes old
+ * transcripts (cleanupPeriodDays, 30 days by default), so only those still
+ * on disk can be imported.
+ * @returns {Promise<number>} sessions imported
+ */
+export async function importSessions(db, projectsDir = CLAUDE_PROJECTS_DIR) {
+  const known = new Set(db.prepare('SELECT session_id FROM sessions').all().map(r => r.session_id));
+  const skipped = new Map(db.prepare('SELECT path, size FROM import_skipped').all().map(r => [r.path, r.size]));
+  const skip = db.prepare('INSERT OR REPLACE INTO import_skipped (path, size) VALUES (?, ?)');
+
+  let projects;
+  try { projects = readdirSync(projectsDir); } catch { return 0; }
+
+  let imported = 0;
+  for (const dir of projects) {
+    let files;
+    try { files = readdirSync(join(projectsDir, dir)).filter(f => f.endsWith('.jsonl')); } catch { continue; }
+    for (const f of files) {
+      const sessionId = f.slice(0, -'.jsonl'.length);
+      if (known.has(sessionId)) continue;
+      const path = join(projectsDir, dir, f);
+      let size;
+      try { size = statSync(path).size; } catch { continue; }
+      if (skipped.get(path) === size) continue;
+
+      let read;
+      try { read = await readSessionUsage(path); } catch { continue; }
+      const { usage } = read;
+      if (usage.models().length === 0) { skip.run(path, size); continue; }
+
+      let last = usage.lastTimestamp;
+      if (!last) { try { last = statSync(path).mtime.toISOString(); } catch { last = new Date().toISOString(); } }
+      const done = transaction(db, () => {
+        if (getSession(db, sessionId)) return false;   // the hook got there first
+        upsertSession(db, {
+          sessionId,
+          projectPath: usage.cwd ?? dir,
+          date: last.slice(0, 10),
+          transcriptPath: path,
+          mainLines: read.mainLines,
+          usage,
+          firstSeenAt: usage.firstTimestamp ?? last,
+          lastUpdatedAt: last,
+        });
+        return true;
+      });
+      if (done) imported++;
+    }
+  }
+  return imported;
+}
+
+/** Rebuild sessions from older versions, then import untracked ones. */
+export async function syncSessions(db) {
+  return { rebuilt: await rebuildSessions(db), imported: await importSessions(db) };
 }
 
 // ── Queries ──────────────────────────────────────────────────────────────────

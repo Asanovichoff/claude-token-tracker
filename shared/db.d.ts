@@ -4,6 +4,7 @@ import type { SessionUsage } from './session.js';
 
 export const TRACKER_DIR: string;
 export const DB_PATH: string;
+export const CLAUDE_PROJECTS_DIR: string;
 
 export type ModelSource = 'counted' | 'claude-code' | 'estimate';
 
@@ -32,6 +33,8 @@ export function writeSession(db: DatabaseSync, s: {
 export function getSession(db: DatabaseSync, sessionId: string): SessionRow | undefined;
 export function needsRebuild(db: DatabaseSync): boolean;
 export function rebuildSessions(db: DatabaseSync): Promise<number>;
+export function importSessions(db: DatabaseSync, projectsDir?: string): Promise<number>;
+export function syncSessions(db: DatabaseSync): Promise<{ rebuilt: number; imported: number }>;
 export function queryByDate(db: DatabaseSync, date: string): ProjectRow[];
 export function queryRange(db: DatabaseSync, fromDate: string, toDate: string): DayRow[];
 export function queryAllTime(db: DatabaseSync): AllTimeRow;

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { TRACKER_DIR } from './paths';
 import { DatabaseSync } from 'node:sqlite';
-import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel, rebuildSessions, needsRebuild } from './db';
+import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel, rebuildSessions, needsRebuild, importSessions } from './db';
 import { SessionIndex } from './sessionDiscovery';
 import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
 import { ensureHookRegistered } from './hookManager';
@@ -185,23 +185,32 @@ export function activate(context: vscode.ExtensionContext): void {
     { dispose: () => { try { db.close(); } catch {} } },
   );
 
-  // Rebuild sessions recorded by older versions (per-model usage, costs).
-  // Reads transcripts, so it runs in the background.
-  let rebuilding = false;
-  function maybeRebuild(): void {
-    if (rebuilding || !needsRebuild(db)) return;
-    rebuilding = true;
-    rebuildSessions(db)
-      .then(n => { if (n) { log.info(`Rebuilt ${n} session(s) recorded by an older version`); refreshPanel(); } })
-      .catch(err => log.warn(`Session rebuild failed: ${err}`))
-      .finally(() => { rebuilding = false; });
+  // Background upkeep (reads transcripts, so it runs async):
+  // - rebuild sessions recorded by older versions (per-model usage, costs)
+  // - import sessions in ~/.claude/projects that aren't tracked yet, e.g.
+  //   from before the extension was installed (at startup, then every ~5 min)
+  let syncing = false;
+  let syncTicks = 0;
+  function maybeSync(): void {
+    const importNow = syncTicks++ % 10 === 0;
+    if (syncing || (!importNow && !needsRebuild(db))) return;
+    syncing = true;
+    (async () => {
+      const rebuilt = await rebuildSessions(db);
+      const imported = importNow ? await importSessions(db) : 0;
+      if (rebuilt) log.info(`Rebuilt ${rebuilt} session(s) recorded by an older version`);
+      if (imported) log.info(`Imported ${imported} untracked session(s) from ~/.claude/projects`);
+      if (rebuilt || imported) refreshPanel();
+    })()
+      .catch(err => log.warn(`Session sync failed: ${err}`))
+      .finally(() => { syncing = false; });
   }
 
   // Initial load
   rebuildIndex();
   refreshSession();
   refreshPanel();
-  maybeRebuild();
+  maybeSync();
 
 
   // Refresh the panel soon after the Stop hook writes to the DB (after every turn)
@@ -220,7 +229,7 @@ export function activate(context: vscode.ExtensionContext): void {
     index?.rescan();
     refreshSession();
     refreshPanel();
-    maybeRebuild();
+    maybeSync();
   }, 30_000);
   context.subscriptions.push({ dispose: () => clearInterval(dbPollTimer) });
 }

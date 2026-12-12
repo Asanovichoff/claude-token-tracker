@@ -37,6 +37,9 @@ export class SessionUsage {
     this.seen = new Set();
     /** @type {string | null} working directory of the first user entry */
     this.cwd = null;
+    /** @type {string | null} earliest / latest ISO timestamp in the main transcript */
+    this.firstTimestamp = null;
+    this.lastTimestamp = null;
   }
 
   /**
@@ -50,6 +53,10 @@ export class SessionUsage {
     if (!entry || typeof entry !== 'object') return false;
 
     if (this.cwd === null && main && entry.type === 'user' && typeof entry.cwd === 'string') this.cwd = entry.cwd;
+    if (main && typeof entry.timestamp === 'string') {
+      if (!this.firstTimestamp || entry.timestamp < this.firstTimestamp) this.firstTimestamp = entry.timestamp;
+      if (!this.lastTimestamp || entry.timestamp > this.lastTimestamp) this.lastTimestamp = entry.timestamp;
+    }
 
     // API response in a (main or subagent) transcript. Several entries are
     // written per streamed response; only the final one has stop_reason.
