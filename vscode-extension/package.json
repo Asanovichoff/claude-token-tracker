@@ -93,7 +93,8 @@
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "vscode:prepublish": "node esbuild.mjs",
+    "typecheck": "tsc -p . && tsc -p webview",
+    "vscode:prepublish": "npm run typecheck && node esbuild.mjs",
     "package": "vsce package",
     "publish": "vsce publish"
   }

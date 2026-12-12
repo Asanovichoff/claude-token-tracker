@@ -2,7 +2,7 @@
 .gitignore
 src/
 webview/*.ts
-tsconfig.json
+**/tsconfig.json
 esbuild.mjs
 out/
 **/*.map
