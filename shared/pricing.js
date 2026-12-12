@@ -141,6 +141,21 @@ export function estimateCost(model, input, output, cacheCreate, cacheRead) {
 }
 
 /**
+ * What each kind of token costs at list rates, in USD, for showing where the
+ * money goes. Assumes 1-hour cache writes, like estimateCost.
+ * @returns {{input: number, cacheWrite: number, cacheRead: number, output: number}}
+ */
+export function costParts(model, input, output, cacheCreate, cacheRead) {
+  const r = pricingFor(model);
+  return {
+    input: (input ?? 0) * r.input / 1_000_000,
+    cacheWrite: (cacheCreate ?? 0) * r.input * CACHE_WRITE_1H / 1_000_000,
+    cacheRead: (cacheRead ?? 0) * r.cacheRead / 1_000_000,
+    output: (output ?? 0) * r.output / 1_000_000,
+  };
+}
+
+/**
  * @param {Rates} rates
  * @param {number} input @param {number} output
  * @param {number} write5m @param {number} write1h @param {number} cacheRead

@@ -10,3 +10,8 @@ export function estimateCost(
   model: string | null | undefined,
   input: number, output: number, cacheCreate: number, cacheRead: number,
 ): number;
+export interface CostParts { input: number; cacheWrite: number; cacheRead: number; output: number }
+export function costParts(
+  model: string | null | undefined,
+  input: number, output: number, cacheCreate: number, cacheRead: number,
+): CostParts;

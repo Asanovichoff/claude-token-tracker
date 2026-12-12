@@ -300,7 +300,7 @@ export async function showByModel(opts = {}) {
     return;
   }
 
-  const hr = opts.cost ? HR_W : HR;
+  const hr = '─'.repeat(opts.cost ? 89 : 78);
   console.log(BOLD('\nBy Model  (all time)'));
   console.log(hr);
 
@@ -311,7 +311,7 @@ export async function showByModel(opts = {}) {
   }
 
   const costHdr = opts.cost ? ` ${'COST'.padStart(10)}` : '';
-  console.log(BOLD(`${'MODEL'.padEnd(26)} ${'SESS'.padStart(4)} ${'CALLS'.padStart(5)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)}${costHdr}`));
+  console.log(BOLD(`${'MODEL'.padEnd(26)} ${'SESS'.padStart(4)} ${'CALLS'.padStart(5)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE WR'.padStart(9)} ${'CACHE RD'.padStart(9)}${costHdr}`));
   console.log(hr);
 
   let tCost = 0;
@@ -327,13 +327,14 @@ export async function showByModel(opts = {}) {
       `${col(r.calls || '—', 5, true)} ` +
       `${CYAN(col(fmt(r.input), 10, true))} ` +
       `${GRN(col(fmt(r.output), 9, true))} ` +
+      `${col(fmt(r.cache_create), 9, true)} ` +
       `${col(fmt(r.cache_read), 9, true)}${costStr}`,
     );
   }
 
   if (opts.cost) {
     console.log(hr);
-    console.log(BOLD(`${'TOTAL'.padEnd(57)} ${col(fmtCost(tCost), 10, true)}`));
+    console.log(BOLD(`${'TOTAL'.padEnd(77)} ${col(fmtCost(tCost), 10, true)}`));
   }
   console.log();
 }

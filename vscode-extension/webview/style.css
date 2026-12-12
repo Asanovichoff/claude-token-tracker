@@ -199,3 +199,43 @@ tr:hover td { background: var(--vscode-list-hoverBackground); }
 }
 
 .stat-card .value.cost { color: var(--vscode-charts-green, #73c991); }
+
+/* By-model cards */
+.model-card {
+  background: var(--vscode-list-hoverBackground);
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+}
+
+.model-head {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 8px;
+}
+
+.model-meta {
+  font-size: 10px;
+  color: var(--vscode-descriptionForeground);
+  margin: 1px 0 4px;
+}
+
+table.breakdown td:first-child {
+  color: var(--vscode-foreground);
+  max-width: none;
+}
+
+table.breakdown td.share {
+  color: var(--vscode-descriptionForeground);
+  width: 3.5em;
+}
+
+table.breakdown tr:hover td { background: none; }

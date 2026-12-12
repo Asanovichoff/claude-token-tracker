@@ -12,6 +12,41 @@ function fmtCost(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
+// Markdown escapes for table cells ('<$0.01' would otherwise start an HTML tag).
+function md(text: string): string {
+  return text.replace(/[\\`*_<>|]/g, c => '\\' + c);
+}
+
+// The hover's table has no padding setting; non-breaking spaces before each
+// right-aligned cell widen the gap between columns.
+const GAP = '&nbsp;'.repeat(3);
+
+// The hover: one table row per model with every kind of token, then the session total.
+function tooltip(counts: LiveTokenCounts): vscode.MarkdownString {
+  const out = ['**Claude Token Tracker** — current session (API-equivalent cost)', ''];
+  out.push(
+    '| Model' + ['Calls', 'Input', 'Cache write', 'Cache read', 'Output', 'Cost'].map(h => ` | ${GAP}${h}`).join('') + ' |',
+    '|:--|--:|--:|--:|--:|--:|--:|',
+  );
+  const row = (name: string, calls: string, i: number, cw: number, cr: number, o: number, cost: number) =>
+    `| ${name}` + [calls, fmtTokens(i), fmtTokens(cw), fmtTokens(cr), fmtTokens(o), md(fmtCost(cost))]
+      .map(c => ` | ${GAP}${c}`).join('') + ' |';
+  for (const m of counts.models) {
+    const mark = m.source === 'claude-code' ? ' \\*' : '';
+    out.push(row(md(m.model.replace(/^claude-/, '')) + mark, m.calls ? `${m.calls}` : '—',
+      m.input, m.cacheCreate, m.cacheRead, m.output, m.cost));
+  }
+  if (counts.models.length !== 1) {
+    out.push(row('**Total**', `${counts.turnCount}`, counts.inputTokens, counts.cacheCreateTokens,
+      counts.cacheReadTokens, counts.outputTokens, counts.costUsd));
+  }
+  out.push('', 'Includes subagents and logged background calls. Click to open the panel.');
+  if (counts.models.some(m => m.source === 'claude-code')) {
+    out.push('', "\\* Claude Code's own running totals, which also cover calls not written to any log (e.g. session titles).");
+  }
+  return new vscode.MarkdownString(out.join('\n'));
+}
+
 export class TokenStatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
 
@@ -40,23 +75,7 @@ export class TokenStatusBar implements vscode.Disposable {
       default:       this.item.text = `$(chip) ${tokStr} · ${costStr}`; break;
     }
 
-    const lines = [
-      'Claude Token Tracker — current session (API-equivalent cost)',
-      `Input: ${fmtTokens(counts.inputTokens)} · Cache read: ${fmtTokens(counts.cacheReadTokens)} · Cache write: ${fmtTokens(counts.cacheCreateTokens)}`,
-      `Output: ${fmtTokens(counts.outputTokens)} · Cost: ${fmtCost(counts.costUsd)}`,
-    ];
-    if (counts.models.length) {
-      lines.push('', 'By model:');
-      for (const m of counts.models) {
-        const calls = m.calls ? `${m.calls} call${m.calls === 1 ? '' : 's'}` : 'background';
-        const mark = m.source === 'claude-code' ? ' *' : '';
-        lines.push(`  ${m.model.replace(/^claude-/, '')}${mark}: ${fmtCost(m.cost)} · ${fmtTokens(m.output)} out · ${calls}`);
-      }
-      if (counts.models.some(m => m.source === 'claude-code')) {
-        lines.push('', "* Claude Code's own totals (include calls not logged in transcripts)");
-      }
-    }
-    this.item.tooltip = lines.join('\n');
+    this.item.tooltip = tooltip(counts);
   }
 
   dispose(): void {

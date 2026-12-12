@@ -15,6 +15,8 @@ interface LiveModel { model: string; input: number; output: number; cacheCreate:
 interface LiveCounts { sessionId: string; inputTokens: number; outputTokens: number; cacheCreateTokens: number; cacheReadTokens: number; costUsd: number; model: string | null; turnCount: number; models?: LiveModel[]; }
 interface DashboardData { today: ProjectRow[]; week: DayRow[]; allTime: AllTimeRow | undefined; topProjects: ProjectRow[]; byModel: ModelRow[]; todayDate: string; }
 
+import { costParts } from '../../shared/pricing.js';
+
 const vscodeApi = acquireVsCodeApi();
 
 // ── Formatting helpers ────────────────────────────────────────────────────────
@@ -269,40 +271,80 @@ function renderAllTime(d: DashboardData): HTMLElement {
   return wrap;
 }
 
+function pct(part: number, whole: number): string {
+  if (!(whole > 0)) return '';
+  const p = part / whole * 100;
+  return p >= 1 || p === 0 ? `${Math.round(p)}%` : '<1%';
+}
+
+// One card per model: every kind of token, with the share of the model's
+// cost each accounts for, split by list rates and scaled to the stored cost.
+function modelCard(name: string, title: string, row: ModelRow, totalCost: number, model: string | null): HTMLElement {
+  const parts = costParts(model, row.input, row.output, row.cache_create, row.cache_read);
+  const listTotal = parts.input + parts.cacheWrite + parts.cacheRead + parts.output;
+  const scale = listTotal > 0 ? row.cost / listTotal : 0;
+
+  const meta = [`${row.sessions} session${row.sessions === 1 ? '' : 's'}`];
+  if (row.calls) meta.push(`${row.calls} call${row.calls === 1 ? '' : 's'}`);
+  const share = pct(row.cost, totalCost);
+  if (share) meta.push(`${share} of total`);
+
+  const lines: [string, number, number, string][] = [
+    ['Input', row.input, parts.input, 'Uncached input tokens'],
+    ['Cache write', row.cache_create, parts.cacheWrite, 'Tokens written to the prompt cache'],
+    ['Cache read', row.cache_read, parts.cacheRead, 'Tokens read from the prompt cache'],
+    ['Output', row.output, parts.output, 'Output tokens, including thinking'],
+  ];
+  const tbody = document.createElement('tbody');
+  for (const [label, tokens, listCost, tip] of lines) {
+    const cost = listCost * scale;
+    tbody.append(e('tr', { title: `${tip}: ${tokens.toLocaleString()}` }, [
+      e('td', {}, [label]),
+      e('td', {}, [fmtT(tokens)]),
+      e('td', { class: 'cost' }, [tokens ? fmtC(cost) : '—']),
+      e('td', { class: 'share' }, [tokens ? pct(cost, row.cost) : '']),
+    ]));
+  }
+  const total = row.input + row.cache_create + row.cache_read + row.output;
+  tbody.append(e('tr', { class: 'total-row' }, [
+    e('td', {}, ['Total']),
+    e('td', { title: total.toLocaleString() }, [fmtT(total)]),
+    e('td', { class: 'cost' }, [fmtC(row.cost)]),
+    e('td', { class: 'share' }, ['']),
+  ]));
+  const table = e('table', { class: 'breakdown' });
+  table.append(tbody);
+
+  return e('div', { class: 'model-card' }, [
+    e('div', { class: 'model-head' }, [
+      e('span', { class: 'model-name', title }, [name]),
+      e('span', { class: 'cost' }, [fmtC(row.cost)]),
+    ]),
+    e('div', { class: 'model-meta' }, [meta.join(' · ')]),
+    table,
+  ]);
+}
+
 function renderByModel(d: DashboardData): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.append(e('div', { class: 'section-title' }, ['By model']));
+  wrap.append(e('div', { class: 'section-title' }, ['By model · all time']));
 
   if (d.byModel.length === 0) {
     wrap.append(e('div', { class: 'empty' }, ['No data yet.']));
     return wrap;
   }
 
-  const thead = e('thead', {}, [
-    e('tr', {}, [
-      e('th', {}, ['Model']),
-      e('th', {}, ['Sess']),
-      e('th', {}, ['Input']),
-      e('th', {}, ['Output']),
-      e('th', { class: 'cost' }, ['Cost']),
-    ]),
-  ]);
-
-  const tbody = document.createElement('tbody');
+  const sum = (k: 'input' | 'output' | 'cache_create' | 'cache_read' | 'cost') =>
+    d.byModel.reduce((n, r) => n + (r[k] ?? 0), 0);
+  // The share of the total only means something with more than one model.
+  const totalCost = d.byModel.length > 1 ? sum('cost') : 0;
   for (const row of d.byModel) {
-    const cost = row.cost;
-    tbody.append(e('tr', {}, [
-      e('td', { title: row.model ?? 'unknown' }, [row.model ?? 'unknown']),
-      e('td', {}, [`${row.sessions}`]),
-      e('td', {}, [fmtT(row.input)]),
-      e('td', {}, [fmtT(row.output)]),
-      e('td', { class: 'cost' }, [fmtC(cost)]),
-    ]));
+    const model = row.model ?? 'unknown';
+    wrap.append(modelCard(shortModel(model), model, row, totalCost, row.model));
   }
-
-  const table = e('table', {});
-  table.append(thead, tbody);
-  wrap.append(table);
+  wrap.append(e('div', { class: 'note' }, [
+    'Cost per kind of token is split by list rates and scaled to the model\'s recorded cost.',
+  ]));
   return wrap;
 }
 
