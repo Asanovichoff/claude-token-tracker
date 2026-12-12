@@ -9,9 +9,9 @@ export interface ActiveSession {
 }
 
 // Encode a filesystem path the same way Claude Code does:
-// replace every "/" with "-"
+// replace every non-alphanumeric character (/, ., _, spaces…) with "-"
 function encodePath(p: string): string {
-  return p.replace(/\//g, '-');
+  return p.replace(/[^a-zA-Z0-9]/g, '-');
 }
 
 // Read the first N bytes of a file synchronously
@@ -86,5 +86,80 @@ export function discoverActiveSession(workspacePath: string): ActiveSession | nu
     }
   }
 
+  return null;
+}
+
+// ── Match a Claude Code editor tab to its transcript ─────────────────────────
+// Claude Code labels its tabs with the session's customTitle (if renamed) or
+// aiTitle, truncated to 24 chars + "…" when longer than 25; "Claude Code" when
+// the session has no title yet. Transcripts record those titles as
+// {"type":"custom-title","customTitle":…} / {"type":"ai-title","aiTitle":…}.
+
+interface TitleCache { offset: number; customTitle: string | null; aiTitle: string | null; }
+const titleCache = new Map<string, TitleCache>();
+
+function scanTitles(filePath: string): TitleCache {
+  let c = titleCache.get(filePath);
+  if (!c) { c = { offset: 0, customTitle: null, aiTitle: null }; titleCache.set(filePath, c); }
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, 'r');
+    const size = statSync(filePath).size;
+    if (size < c.offset) { c.offset = 0; c.customTitle = null; c.aiTitle = null; }
+    if (size === c.offset) return c;
+    const buf = Buffer.alloc(size - c.offset);
+    const read = readSync(fd, buf, 0, buf.length, c.offset);
+    const text = buf.subarray(0, read).toString('utf8');
+    const lastNl = text.lastIndexOf('\n');
+    if (lastNl < 0) return c;
+    c.offset += Buffer.byteLength(text.slice(0, lastNl + 1), 'utf8');
+    for (const line of text.slice(0, lastNl).split('\n')) {
+      if (!line.includes('"customTitle"') && !line.includes('"aiTitle"')) continue;
+      try {
+        const obj = JSON.parse(line) as Record<string, unknown>;
+        if (obj['type'] === 'custom-title' && typeof obj['customTitle'] === 'string') c.customTitle = obj['customTitle'];
+        if (obj['type'] === 'ai-title' && typeof obj['aiTitle'] === 'string') c.aiTitle = obj['aiTitle'];
+      } catch {}
+    }
+  } catch {
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+  }
+  return c;
+}
+
+function tabLabelFor(title: string | null): string {
+  if (!title) return 'Claude Code';
+  return title.length > 25 ? title.substring(0, 24) + '…' : title;
+}
+
+export function findSessionByTabLabel(workspacePath: string, label: string): ActiveSession | null {
+  const projectDir = join(CLAUDE_PROJECTS_DIR, encodePath(workspacePath));
+  if (!existsSync(projectDir)) return null;
+
+  let files: { name: string; mtime: number }[];
+  try {
+    files = readdirSync(projectDir)
+      .filter(f => f.endsWith('.jsonl'))
+      .map(f => ({ name: f, mtime: statSync(join(projectDir, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime);   // most recent first wins on duplicate titles
+  } catch {
+    return null;
+  }
+
+  const want = label.trim();
+  for (const file of files) {
+    const transcriptPath = join(projectDir, file.name);
+    const t = scanTitles(transcriptPath);
+    const title = t.customTitle ?? t.aiTitle;
+    if (tabLabelFor(title) !== want && title?.trim() !== want) continue;
+    const { cwd, sessionId } = parseHeadInfo(readHead(transcriptPath));
+    if (cwd && cwd !== workspacePath) continue;
+    return {
+      sessionId: sessionId ?? file.name.replace(/\.jsonl$/, ''),
+      transcriptPath,
+      projectPath: cwd ?? workspacePath,
+    };
+  }
   return null;
 }

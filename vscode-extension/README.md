@@ -10,27 +10,38 @@ Track every token you spend with Claude Code without leaving VSCode. The extensi
 
 ## Install
 
-Search **"Claude Code Token Tracker"** in the VSCode Extensions sidebar (`Cmd+Shift+X` / `Ctrl+Shift+X`) and click **Install**.
+The extension is not published to a marketplace yet. Build it and install the `.vsix` package:
 
-Or install from the terminal:
 ```bash
-code --install-extension claude-token-tracker.claude-code-token-tracker
+git clone https://github.com/Asanovichoff/claude-token-tracker.git
+cd claude-token-tracker/vscode-extension
+npm ci
+npx vsce package          # produces claude-code-token-tracker-1.0.0.vsix
 ```
 
-That's it — no manual setup required. The extension automatically registers a Stop hook in `~/.claude/settings.json` when it first activates.
+Then install it into your editor:
+
+```bash
+code --install-extension claude-code-token-tracker-1.0.0.vsix     # VSCode
+cursor --install-extension claude-code-token-tracker-1.0.0.vsix   # Cursor
+```
+
+Or use **Extensions → `…` → Install from VSIX…** in either editor, then reload the window.
+
+No manual setup is required after that. The extension registers a Stop hook in `~/.claude/settings.json` when it first activates. Back that file up first if you have customized it.
 
 ---
 
 ## What you get
 
 ### Status bar — live token count
-The bottom-right corner of your VSCode window shows the current session's token usage, updating as Claude responds:
+The bottom-right corner of your editor window shows the token usage of the Claude Code session you are looking at, updating as Claude responds:
 
 ```
 ⬡ 1.4M · $0.87
 ```
 
-Click it to open the sidebar panel.
+With several Claude Code tabs open, the status bar follows whichever tab is selected. Click it to open the sidebar panel.
 
 ### Sidebar panel — full history
 Click the icon in the activity bar to open the **Token Usage** sidebar with four tabs:
@@ -51,7 +62,7 @@ At the bottom of the sidebar a live bar pulses green during an active Claude Cod
 
 ## Requirements
 
-- VSCode 1.94 or later
+- VSCode 1.94 or later, or Cursor
 - [Claude Code](https://claude.ai/code) installed and used at least once in the current workspace
 - Node.js 22.5+ (only needed for the Stop hook subprocess — not for the extension itself)
 
@@ -59,11 +70,13 @@ At the bottom of the sidebar a live bar pulses green during an active Claude Cod
 
 ## How it works
 
-1. When VSCode opens, the extension finds the most recently active Claude Code session for your current workspace by scanning `~/.claude/projects/`
+1. The extension finds the Claude Code session to show by scanning `~/.claude/projects/` for this workspace's transcripts:
+   - If a Claude Code editor tab is selected, it picks the transcript whose session title matches that tab's title.
+   - Otherwise (Claude Code in the sidebar, or a new session that has no title yet), it picks the transcript written most recently.
 2. It watches that session's JSONL transcript file with `fs.watch` for instant updates as Claude writes new responses
 3. Token counts are parsed from assistant messages using the same deduplication logic Claude Code uses internally
-4. When a session ends, Claude Code fires the Stop hook — a small bundled Node.js script that persists the final totals to `~/.claude/token-tracker/usage.db`
-5. The sidebar panel reads from the database and refreshes every 30 seconds, or immediately when you click **Refresh**
+4. After every Claude Code turn, the Stop hook (a small bundled Node.js script) persists the session's totals to `~/.claude/token-tracker/usage.db`
+5. The sidebar panel refreshes as soon as the hook writes to the database, with a 30-second refresh as a backup, or immediately when you click **Refresh**
 
 The extension and the [CLI tool](https://github.com/Asanovichoff/claude-token-tracker) share the same database — if you use both, your history is always in sync.
 

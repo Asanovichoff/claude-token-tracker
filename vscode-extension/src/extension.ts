@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import { TRACKER_DIR } from './paths';
 import { DatabaseSync } from 'node:sqlite';
 import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel } from './db';
-import { discoverActiveSession } from './sessionDiscovery';
+import { discoverActiveSession, findSessionByTabLabel } from './sessionDiscovery';
 import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
 import { HookManager } from './hookManager';
 import { TokenStatusBar } from './statusBar';
@@ -66,14 +68,74 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   context.subscriptions.push(watcher);
 
-  async function refreshSession(): Promise<void> {
+  const log = vscode.window.createOutputChannel('Claude Token Tracker', { log: true });
+  context.subscriptions.push(log);
+  // Debug-level dump of Cursor's tab state; set the output channel's log level
+  // to Debug to see it. Skipped entirely otherwise.
+  let lastDiag = '';
+  function diag(): void {
+    if (log.logLevel > vscode.LogLevel.Debug) return;
+    const describe = (t: vscode.Tab) => {
+      const i = t.input as { viewType?: string; uri?: vscode.Uri } | undefined;
+      const kind = i?.viewType ? `webview:${i.viewType}` : i?.uri ? `file` : (i ? i.constructor?.name : 'none');
+      return `${t.isActive ? '*' : ' '}${JSON.stringify(t.label)} [${kind}]`;
+    };
+    const groups = vscode.window.tabGroups.all.map((g, n) =>
+      `group${n}${g.isActive ? '(active)' : ''}: ${g.tabs.map(describe).join(', ')}`).join(' | ');
+    const line = `${groups} || following=${currentTranscript ?? 'none'}`;
+    if (line !== lastDiag) { lastDiag = line; log.debug(line); }
+  }
+
+  let currentTranscript: string | null = null;
+  let lastClaudeTabLabel: string | null = null;
+
+  function isClaudeTab(tab: vscode.Tab | undefined): boolean {
+    return !!tab && tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('claudeVSCodePanel');
+  }
+
+  // Label of the Claude Code tab the user is looking at. Cursor keeps its own
+  // "New Agent" group reported as the active group, so activeTabGroup alone is
+  // not reliable: track the Claude tab that most recently became active within
+  // its own group (onDidChangeTabs), and fall back to scanning all groups.
+  function noteActiveClaudeTabs(tabs: readonly vscode.Tab[]): void {
+    for (const t of tabs) if (isClaudeTab(t) && t.isActive) lastClaudeTabLabel = t.label;
+  }
+
+  function currentClaudeTabLabel(): string | null {
+    const active = vscode.window.tabGroups.activeTabGroup.activeTab;
+    if (isClaudeTab(active)) return (lastClaudeTabLabel = active!.label);
+
+    const groupActiveClaude = vscode.window.tabGroups.all
+      .map(g => g.activeTab)
+      .filter((t): t is vscode.Tab => isClaudeTab(t));
+    if (lastClaudeTabLabel && groupActiveClaude.some(t => t.label === lastClaudeTabLabel)) {
+      return lastClaudeTabLabel;
+    }
+    lastClaudeTabLabel = groupActiveClaude[0]?.label ?? null;
+    return lastClaudeTabLabel;
+  }
+
+  // Follow the focused Claude Code tab's session; if it can't be identified
+  // (no Claude tab, sidebar view, or a brand-new untitled session), fall back
+  // to the transcript in this workspace that was written most recently.
+  function refreshSession(): void {
     const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) { watcher.stop(); return; }
-
-    const session = discoverActiveSession(folder.uri.fsPath);
-    if (!session) { watcher.stop(); return; }
-
-    watcher.start(session.transcriptPath, 0, session.sessionId);
+    if (!folder) {
+      if (currentTranscript) { watcher.stop(); currentTranscript = null; }
+      return;
+    }
+    const label = currentClaudeTabLabel();
+    const session = (label ? findSessionByTabLabel(folder.uri.fsPath, label) : null)
+      ?? discoverActiveSession(folder.uri.fsPath);
+    if (!session) {
+      if (currentTranscript) { watcher.stop(); currentTranscript = null; }
+      return;
+    }
+    if (session.transcriptPath !== currentTranscript) {
+      currentTranscript = session.transcriptPath;
+      watcher.start(session.transcriptPath, 0, session.sessionId);
+    }
+    diag();
   }
 
   function refreshPanel(): void {
@@ -87,9 +149,15 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
-      void refreshSession();
+      currentTranscript = null;
+      refreshSession();
       refreshPanel();
     }),
+    vscode.window.tabGroups.onDidChangeTabs(e => {
+      noteActiveClaudeTabs([...e.opened, ...e.changed]);
+      refreshSession();
+    }),
+    vscode.window.tabGroups.onDidChangeTabGroups(() => refreshSession()),
     vscode.commands.registerCommand('claudeTokenTracker.refresh', () => refreshPanel()),
     vscode.commands.registerCommand('claudeTokenTracker.openPanel', () => {
       vscode.commands.executeCommand('claudeTokenTracker.sidebar.focus');
@@ -98,10 +166,24 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // Initial load
-  void refreshSession();
+  refreshSession();
   refreshPanel();
 
-  // Poll DB every 30s — the Stop hook writes to it after each session
+  // Check for a newer session on the same cadence as transcript polling
+  const sessionTimer = setInterval(() => refreshSession(), config.get<number>('pollIntervalMs', 2000));
+  context.subscriptions.push({ dispose: () => clearInterval(sessionTimer) });
+
+  // Refresh the panel soon after the Stop hook writes to the DB (after every turn)
+  let dbDebounce: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const dbWatcher = fs.watch(TRACKER_DIR, { persistent: false }, () => {
+      if (dbDebounce) clearTimeout(dbDebounce);
+      dbDebounce = setTimeout(() => { dbDebounce = null; refreshPanel(); }, 500);
+    });
+    context.subscriptions.push({ dispose: () => { dbWatcher.close(); if (dbDebounce) clearTimeout(dbDebounce); } });
+  } catch {}
+
+  // Fallback poll in case fs.watch misses events
   const dbPollTimer = setInterval(() => refreshPanel(), 30_000);
   context.subscriptions.push({ dispose: () => clearInterval(dbPollTimer) });
 }

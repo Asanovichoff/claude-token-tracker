@@ -40,8 +40,10 @@ export class TranscriptWatcher implements vscode.Disposable {
     // so the live bar shows the full current-session total (same as what the hook will persist).
     this.byteOffset = 0;
 
-    // Initial parse of entire file
+    // Initial parse of entire file; always emit so the UI switches to this
+    // session even before it has any assistant responses.
     this.readNewBytes();
+    this.onUpdate({ ...this.live });
 
     // fs.watch fires on every write — instant update on macOS (kqueue)
     try {

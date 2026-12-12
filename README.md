@@ -6,8 +6,8 @@ Automatically tracks Claude Code input/output token usage across all sessions an
 
 | | VSCode Extension | CLI |
 |---|---|---|
-| **Install** | Search "Claude Code Token Tracker" in Extensions | `./install.sh` |
-| **Live updates** | Status bar updates as Claude responds | — |
+| **Install** | Build and install the `.vsix` (see extension README) | `./install.sh` |
+| **Live updates** | Status bar follows the selected Claude Code tab as Claude responds | — |
 | **History** | Sidebar panel (Today / Week / All-time) | `claude-tokens today/week/all` |
 | **Cost view** | Built-in | `--cost` flag |
 | **JSON output** | — | `--json` flag |
