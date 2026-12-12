@@ -28,7 +28,9 @@ cursor --install-extension claude-code-token-tracker-1.0.0.vsix   # Cursor
 
 Or use **Extensions → `…` → Install from VSIX…** in either editor, then reload the window.
 
-No manual setup is required after that. The extension registers a Stop hook in `~/.claude/settings.json` when it first activates. Back that file up first if you have customized it.
+No manual setup is required after that. The extension registers a Stop hook in `~/.claude/settings.json` when it first activates, so usage is recorded after every Claude Code turn, including sessions run in a terminal while the editor is closed.
+
+The hook stays registered until you uninstall the extension; the editor then removes it. Updating the extension replaces the old version's hook. If `settings.json` isn't valid JSON, the extension leaves it untouched and shows a warning instead of registering the hook. Your recorded usage in `~/.claude/token-tracker/` is kept after uninstalling.
 
 ---
 

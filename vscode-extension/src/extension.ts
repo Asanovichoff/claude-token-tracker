@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel, backfillCosts, hasUnknownCosts } from './db';
 import { SessionIndex } from './sessionDiscovery';
 import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
-import { HookManager } from './hookManager';
+import { ensureHookRegistered } from './hookManager';
 import { TokenStatusBar } from './statusBar';
 import { TokenPanelProvider, DashboardData } from './panelProvider';
 
@@ -40,12 +40,20 @@ export function activate(context: vscode.ExtensionContext): void {
     return;
   }
 
-  // Register Stop hook so the DB gets updated at session end
+  // Register the Stop hook so the DB is updated after every Claude Code turn.
+  // It stays registered when windows close (Claude Code also runs outside the
+  // editor); the uninstall script removes it.
+  let hookResult: string;
   try {
-    const hookManager = new HookManager(context);
-    hookManager.ensureHookRegistered();
-    context.subscriptions.push({ dispose: () => hookManager.removeHook() });
-  } catch {}
+    hookResult = ensureHookRegistered(context.extension.id, context.extensionPath);
+  } catch (err) {
+    hookResult = `failed: ${err}`;
+  }
+  if (hookResult === 'unreadable') {
+    void vscode.window.showWarningMessage(
+      'Claude Token Tracker: ~/.claude/settings.json could not be parsed, so the usage hook was not registered. ' +
+      'Fix the file and reload the window.');
+  }
 
   const config = vscode.workspace.getConfiguration('claudeTokenTracker');
   const statusBar = new TokenStatusBar();
@@ -70,6 +78,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const log = vscode.window.createOutputChannel('Claude Token Tracker', { log: true });
   context.subscriptions.push(log);
+  log.info(`Stop hook: ${hookResult}`);
   // Debug-level dump of Cursor's tab state; set the output channel's log level
   // to Debug to see it. Skipped entirely otherwise.
   let lastDiag = '';

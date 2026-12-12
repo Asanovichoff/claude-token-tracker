@@ -96,6 +96,7 @@
     "typecheck": "tsc -p . && tsc -p webview",
     "vscode:prepublish": "npm run typecheck && node esbuild.mjs",
     "package": "vsce package",
-    "publish": "vsce publish"
+    "publish": "vsce publish",
+    "vscode:uninstall": "node ./dist/uninstall.js"
   }
 }

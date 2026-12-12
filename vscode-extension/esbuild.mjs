@@ -32,6 +32,17 @@ const hookConfig = {
   banner: { js: '#!/usr/bin/env node\n// Claude Token Tracker — Stop hook' },
 };
 
+// Uninstall step — run by the editor via package.json "vscode:uninstall"
+// as a plain Node script after the extension is removed
+const uninstallConfig = {
+  ...baseConfig,
+  entryPoints: ['src/uninstall.ts'],
+  outfile: 'dist/uninstall.js',
+  format: 'cjs',
+  platform: 'node',
+  target: 'node20',
+};
+
 // Webview — runs in the browser context inside VSCode's webview sandbox
 const webviewConfig = {
   ...baseConfig,
@@ -43,17 +54,15 @@ const webviewConfig = {
 };
 
 if (watch) {
-  const [ctx1, ctx2, ctx3] = await Promise.all([
-    esbuild.context(extensionConfig),
-    esbuild.context(hookConfig),
-    esbuild.context(webviewConfig),
-  ]);
-  await Promise.all([ctx1.watch(), ctx2.watch(), ctx3.watch()]);
+  const contexts = await Promise.all(
+    [extensionConfig, hookConfig, uninstallConfig, webviewConfig].map(c => esbuild.context(c)));
+  await Promise.all(contexts.map(c => c.watch()));
   console.log('Watching for changes...');
 } else {
   await Promise.all([
     esbuild.build(extensionConfig),
     esbuild.build(hookConfig),
+    esbuild.build(uninstallConfig),
     esbuild.build(webviewConfig),
   ]);
   console.log('Build complete.');
