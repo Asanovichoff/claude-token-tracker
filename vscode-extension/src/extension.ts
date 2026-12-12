@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import { TRACKER_DIR } from './paths';
 import { DatabaseSync } from 'node:sqlite';
 import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel } from './db';
-import { discoverActiveSession, findSessionByTabLabel } from './sessionDiscovery';
+import { SessionIndex } from './sessionDiscovery';
 import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
 import { HookManager } from './hookManager';
 import { TokenStatusBar } from './statusBar';
@@ -115,18 +115,25 @@ export function activate(context: vscode.ExtensionContext): void {
     return lastClaudeTabLabel;
   }
 
+  // Index of the current workspace's transcripts, kept up to date by fs.watch.
+  let index: SessionIndex | null = null;
+  function rebuildIndex(): void {
+    index?.dispose();
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    index = folder ? new SessionIndex(folder.uri.fsPath, () => refreshSession()) : null;
+  }
+  context.subscriptions.push({ dispose: () => index?.dispose() });
+
   // Follow the focused Claude Code tab's session; if it can't be identified
   // (no Claude tab, sidebar view, or a brand-new untitled session), fall back
   // to the transcript in this workspace that was written most recently.
   function refreshSession(): void {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) {
+    if (!index) {
       if (currentTranscript) { watcher.stop(); currentTranscript = null; }
       return;
     }
     const label = currentClaudeTabLabel();
-    const session = (label ? findSessionByTabLabel(folder.uri.fsPath, label) : null)
-      ?? discoverActiveSession(folder.uri.fsPath);
+    const session = (label ? index.findByTabLabel(label) : null) ?? index.mostRecent();
     if (!session) {
       if (currentTranscript) { watcher.stop(); currentTranscript = null; }
       return;
@@ -150,10 +157,14 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       currentTranscript = null;
+      rebuildIndex();
       refreshSession();
       refreshPanel();
     }),
     vscode.window.tabGroups.onDidChangeTabs(e => {
+      // Ignore churn on other tabs (e.g. dirty-state toggles while typing).
+      const touched = [...e.opened, ...e.closed, ...e.changed];
+      if (!touched.some(isClaudeTab)) return;
       noteActiveClaudeTabs([...e.opened, ...e.changed]);
       refreshSession();
     }),
@@ -166,12 +177,10 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // Initial load
+  rebuildIndex();
   refreshSession();
   refreshPanel();
 
-  // Check for a newer session on the same cadence as transcript polling
-  const sessionTimer = setInterval(() => refreshSession(), config.get<number>('pollIntervalMs', 2000));
-  context.subscriptions.push({ dispose: () => clearInterval(sessionTimer) });
 
   // Refresh the panel soon after the Stop hook writes to the DB (after every turn)
   let dbDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -183,8 +192,13 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push({ dispose: () => { dbWatcher.close(); if (dbDebounce) clearTimeout(dbDebounce); } });
   } catch {}
 
-  // Fallback poll in case fs.watch misses events
-  const dbPollTimer = setInterval(() => refreshPanel(), 30_000);
+  // Fallback in case fs.watch misses events: relist transcripts, re-pick the
+  // session and reread the DB every 30s.
+  const dbPollTimer = setInterval(() => {
+    index?.rescan();
+    refreshSession();
+    refreshPanel();
+  }, 30_000);
   context.subscriptions.push({ dispose: () => clearInterval(dbPollTimer) });
 }
 
