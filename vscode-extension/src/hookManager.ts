@@ -33,10 +33,13 @@ interface ClaudeSettings {
 export type HookResult = 'unchanged' | 'updated' | 'unreadable';
 
 // Installed extensions live in "<extensions dir>/<publisher>.<name>-<version>/".
-// Hooks registered by any version of this extension point into such a folder.
-function isOurHook(command: string | undefined, extensionId: string): boolean {
+// Hooks registered by any version of this extension installed in the same
+// extensions directory point into such a folder. Each editor (VS Code, Cursor,
+// ...) has its own extensions directory and keeps its own hook: the hooks are
+// idempotent, and uninstalling from one editor must not remove another's.
+function isOurHook(command: string | undefined, extensionId: string, extensionsDir: string): boolean {
   if (!command) return false;
-  const folder = extensionId.toLowerCase() + '-';
+  const folder = join(extensionsDir, extensionId).toLowerCase() + '-';
   return command.toLowerCase().includes(folder) && /[\\/]dist[\\/]hook\.js"?\s*$/.test(command);
 }
 
@@ -94,7 +97,8 @@ export function ensureHookRegistered(
   if (!settings) return 'unreadable';
 
   const command = hookCommandFor(extensionPath);
-  let changed = filterStopHooks(settings, h => isOurHook(h?.command, extensionId) && h.command !== command);
+  const extensionsDir = dirname(extensionPath);
+  let changed = filterStopHooks(settings, h => isOurHook(h?.command, extensionId, extensionsDir) && h.command !== command);
 
   settings.hooks ??= {};
   settings.hooks.Stop ??= [];
@@ -109,11 +113,13 @@ export function ensureHookRegistered(
   return 'updated';
 }
 
-/** Remove every Stop hook registered by any version of this extension. */
-export function removeAllHooks(extensionId: string, settingsPath = CLAUDE_SETTINGS_PATH): HookResult {
+/** Remove every Stop hook registered by any version of this extension in `extensionsDir`. */
+export function removeAllHooks(
+  extensionId: string, extensionsDir: string, settingsPath = CLAUDE_SETTINGS_PATH,
+): HookResult {
   const settings = readSettings(settingsPath);
   if (!settings) return 'unreadable';
-  if (!filterStopHooks(settings, h => isOurHook(h?.command, extensionId))) return 'unchanged';
+  if (!filterStopHooks(settings, h => isOurHook(h?.command, extensionId, extensionsDir))) return 'unchanged';
   if (settings.hooks?.Stop?.length === 0) delete settings.hooks.Stop;
   if (settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
   writeSettings(settingsPath, settings);

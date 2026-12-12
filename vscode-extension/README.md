@@ -30,7 +30,7 @@ Or use **Extensions → `…` → Install from VSIX…** in either editor, then 
 
 No manual setup is required after that. The extension registers a Stop hook in `~/.claude/settings.json` when it first activates, so usage is recorded after every Claude Code turn, including sessions run in a terminal while the editor is closed.
 
-The hook stays registered until you uninstall the extension; the editor then removes it. Updating the extension replaces the old version's hook. If `settings.json` isn't valid JSON, the extension leaves it untouched and shows a warning instead of registering the hook. Your recorded usage in `~/.claude/token-tracker/` is kept after uninstalling.
+The hook stays registered until you uninstall the extension; the editor then removes it. Updating the extension replaces the old version's hook. With the extension installed in several editors (say VS Code and Cursor), each registers its own hook; they record the same data, and uninstalling from one editor leaves the others' hooks in place. If `settings.json` isn't valid JSON, the extension leaves it untouched and shows a warning instead of registering the hook. Your recorded usage in `~/.claude/token-tracker/` is kept after uninstalling.
 
 ---
 
