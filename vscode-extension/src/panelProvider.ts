@@ -77,6 +77,7 @@ export class TokenPanelProvider implements vscode.WebviewViewProvider {
 <body>
   <div id="app">
     <div class="tabs" role="tablist">
+      <button class="tab" data-tab="session" role="tab">Session</button>
       <button class="tab active" data-tab="today" role="tab">Today</button>
       <button class="tab" data-tab="week" role="tab">Week</button>
       <button class="tab" data-tab="alltime" role="tab">All Time</button>

@@ -1,8 +1,7 @@
-// Extract billable API usage from Claude Code transcript entries (JSONL lines).
-// Shared by the CLI and the VSCode extension so every reader counts the same way.
+// Per-call usage from main-transcript entries (JSONL lines), for listing calls
+// one by one (CLI `replay`). Whole-session, per-model accounting — including
+// subagents and background calls — is in session.js.
 
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { messageCost } from './pricing.js';
 
 /**
@@ -65,29 +64,4 @@ export class UsageTotals {
     this.cost += u.cost; this.messages++;
     return u;
   }
-}
-
-/**
- * Read a transcript, counting lines the way the Stop hook does (every line,
- * blank or not), and total the usage of lines startLine+1 … endLine.
- * @param {string} filePath
- * @param {number} [startLine]  lines already processed
- * @param {number} [endLine]    stop after this line (default: end of file)
- * @returns {Promise<{ totals: UsageTotals, totalLines: number }>}
- */
-export function readTranscriptUsage(filePath, startLine = 0, endLine = Infinity) {
-  return new Promise((resolve, reject) => {
-    const totals = new UsageTotals();
-    const stream = createReadStream(filePath, { encoding: 'utf8' });
-    const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    let lineNum = 0;
-    rl.on('line', (line) => {
-      lineNum++;
-      if (lineNum <= startLine || lineNum > endLine || !line.trim()) return;
-      try { totals.add(JSON.parse(line)); } catch { /* malformed line */ }
-    });
-    rl.on('close', () => resolve({ totals, totalLines: lineNum }));
-    rl.on('error', reject);
-    stream.on('error', reject);
-  });
 }

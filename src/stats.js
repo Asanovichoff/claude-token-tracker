@@ -1,10 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
-  openDBForStats, queryByDate, queryRange, queryAllTime, queryTopProjects,
-  queryByProject, queryAllByModel, querySession,
+  openDB, rebuildSessions, queryByDate, queryRange, queryAllTime, queryTopProjects,
+  queryByProject, queryAllByModel, querySession, querySessionModels,
 } from './db.js';
 import { UsageTotals } from '../shared/usage.js';
+import { readSessionUsage } from '../shared/session.js';
+
+// Open the DB with sessions from older versions rebuilt (per-model usage, costs).
+async function openDBForStats() {
+  const db = openDB();
+  await rebuildSessions(db);
+  return db;
+}
+
+const shortModel = (m) => (m ?? '—').replace(/^claude-/, '');
+// "opus-5-5 +2" — the session's most expensive model, plus how many others
+const modelsLabel = (r) => r.models?.length
+  ? shortModel(r.models[0].model) + (r.models.length > 1 ? ` +${r.models.length - 1}` : '')
+  : shortModel(r.model);
 
 function fmt(n) {
   if (n === null || n === undefined) return '—';
@@ -257,7 +271,7 @@ export async function showProject(projectPath, opts = {}) {
       `${CYAN(col(fmt(r.input), 10, true))} ` +
       `${GRN(col(fmt(r.output), 9, true))} ` +
       `${col(fmt(r.cache_read), 9, true)} ` +
-      `${col(r.model ?? '—', 20)} ` +
+      `${col(modelsLabel(r), 20)} ` +
       `${replayStr}${costStr}`,
     );
     tIn  += r.input  ?? 0;
@@ -296,7 +310,7 @@ export async function showByModel(opts = {}) {
   }
 
   const costHdr = opts.cost ? ` ${'COST'.padStart(10)}` : '';
-  console.log(BOLD(`${'MODEL'.padEnd(32)} ${'SESS'.padStart(4)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)}${costHdr}`));
+  console.log(BOLD(`${'MODEL'.padEnd(26)} ${'SESS'.padStart(4)} ${'CALLS'.padStart(5)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)}${costHdr}`));
   console.log(hr);
 
   let tCost = 0;
@@ -307,8 +321,9 @@ export async function showByModel(opts = {}) {
       costStr = ` ${col(fmtCost(r.cost), 10, true)}`;
     }
     console.log(
-      `${col(r.model ?? '—', 32)} ` +
+      `${col(r.model ?? '—', 26)} ` +
       `${col(r.sessions, 4, true)} ` +
+      `${col(r.calls || '—', 5, true)} ` +
       `${CYAN(col(fmt(r.input), 10, true))} ` +
       `${GRN(col(fmt(r.output), 9, true))} ` +
       `${col(fmt(r.cache_read), 9, true)}${costStr}`,
@@ -363,7 +378,7 @@ export async function showReplay(sessionId) {
     return;
   }
 
-  console.log(BOLD(`${'TURN'.padStart(4)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)} ${'CUMUL IN'.padStart(10)} ${'CUMUL OUT'.padStart(10)} ${'COST'.padStart(10)}`));
+  console.log(BOLD(`${'TURN'.padStart(4)} ${'MODEL'.padEnd(14)} ${'INPUT'.padStart(8)} ${'OUTPUT'.padStart(8)} ${'CACHE RD'.padStart(9)} ${'CUMUL IN'.padStart(9)} ${'CUMUL OUT'.padStart(9)} ${'COST'.padStart(8)}`));
   console.log(HR);
 
   let cumulIn = 0, cumulOut = 0;
@@ -373,16 +388,54 @@ export async function showReplay(sessionId) {
     cumulOut += t.output;
     console.log(
       `${col(i + 1, 4, true)} ` +
-      `${CYAN(col(fmt(t.input), 10, true))} ` +
-      `${GRN(col(fmt(t.output), 9, true))} ` +
+      `${col(shortModel(t.model).slice(0, 14), 14)} ` +
+      `${CYAN(col(fmt(t.input), 8, true))} ` +
+      `${GRN(col(fmt(t.output), 8, true))} ` +
       `${col(fmt(t.cacheRead), 9, true)} ` +
-      `${col(fmt(cumulIn), 10, true)} ` +
-      `${col(fmt(cumulOut), 10, true)} ` +
-      `${col(fmtCost(t.cost), 10, true)}`,
+      `${col(fmt(cumulIn), 9, true)} ` +
+      `${col(fmt(cumulOut), 9, true)} ` +
+      `${col(fmtCost(t.cost), 8, true)}`,
     );
   }
 
   console.log(HR);
-  console.log(DIM(`  ${turns.length} API call${turns.length === 1 ? '' : 's'} · ${fmtCost(totals.cost)} (API-equivalent)`));
+  console.log(DIM(`  ${turns.length} main-thread API call${turns.length === 1 ? '' : 's'} · ${fmtCost(totals.cost)} (API-equivalent)`));
+  printSessionModels(await sessionModelsFor(session));
   console.log();
+}
+
+// Whole-session usage per model (main thread, subagents, background calls),
+// fresh from the session's files, or the stored rows if they're gone.
+async function sessionModelsFor(session) {
+  try {
+    const { usage } = await readSessionUsage(session.transcript_path);
+    return usage.models().map(m => ({ ...m, cache_read: m.cacheRead, cache_create: m.cacheCreate }));
+  } catch {
+    const db = openDB();
+    try { return querySessionModels(db, session.session_id); } finally { db.close(); }
+  }
+}
+
+function printSessionModels(models) {
+  if (!models.length) return;
+  console.log();
+  console.log(BOLD('Whole session by model') + DIM('  (incl. subagents and background calls)'));
+  console.log(HR);
+  console.log(BOLD(`${'MODEL'.padEnd(26)} ${'CALLS'.padStart(5)} ${'INPUT'.padStart(10)} ${'OUTPUT'.padStart(9)} ${'CACHE RD'.padStart(9)} ${'COST'.padStart(9)}`));
+  console.log(HR);
+  for (const m of models) {
+    const mark = m.source === 'claude-code' ? ' *' : m.source === 'estimate' ? ' ~' : '';
+    console.log(
+      `${col(shortModel(m.model) + mark, 26)} ` +
+      `${col(m.calls || '—', 5, true)} ` +
+      `${CYAN(col(fmt(m.input), 10, true))} ` +
+      `${GRN(col(fmt(m.output), 9, true))} ` +
+      `${col(fmt(m.cache_read), 9, true)} ` +
+      `${col(fmtCost(m.cost), 9, true)}`,
+    );
+  }
+  if (models.some(m => m.source === 'claude-code')) {
+    console.log(DIM("  * Claude Code's own running totals (include calls not logged in transcripts)"));
+  }
+  if (models.some(m => m.source === 'estimate')) console.log(DIM('  ~ estimated: transcript no longer available'));
 }

@@ -43,19 +43,20 @@ The bottom-right corner of your editor window shows the token usage of the Claud
 ⬡ 1.4M · $0.87
 ```
 
-With several Claude Code tabs open, the status bar follows whichever tab is selected. Click it to open the sidebar panel.
+With several Claude Code tabs open, the status bar follows whichever tab is selected. Hover over it for a per-model breakdown; click it to open the sidebar panel.
 
 ### Sidebar panel — full history
-Click the icon in the activity bar to open the **Token Usage** sidebar with four tabs:
+Click the icon in the activity bar to open the **Token Usage** sidebar with five tabs:
 
 | Tab | Shows |
 |-----|-------|
+| **Session** | The session the status bar follows, per model (calls, tokens, cost), updating live |
 | **Today** | Today's usage grouped by project |
 | **Week** | Last 7 days grouped by date |
 | **All Time** | Lifetime totals + top 10 projects |
-| **By Model** | Breakdown by Claude model used |
+| **By Model** | All-time usage per model, across every session that used it |
 
-Each view shows input tokens, output tokens, cache reads, and estimated USD cost.
+Each view shows input tokens, output tokens, cache reads, and estimated USD cost. Usage includes subagents and Claude Code's background calls; rows marked `*` come from Claude Code's own running totals, which also cover calls it doesn't log. See [Per-model usage](../README.md#per-model-usage).
 
 ### Live session bar
 At the bottom of the sidebar a live bar pulses green during an active Claude Code session, showing running totals that update turn-by-turn — before the session even ends.

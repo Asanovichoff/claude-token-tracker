@@ -109,6 +109,14 @@ tr:hover td { background: var(--vscode-list-hoverBackground); }
   padding: 8px 0 4px;
 }
 
+/* Footnotes under a table */
+.note {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  padding: 6px 0 0;
+  line-height: 1.4;
+}
+
 /* Live bar */
 .live-bar {
   flex-shrink: 0;

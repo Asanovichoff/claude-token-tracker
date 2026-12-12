@@ -12,6 +12,3 @@ export class UsageTotals {
   cwd: string | null;
   add(entry: unknown): MessageUsage | null;
 }
-export function readTranscriptUsage(
-  filePath: string, startLine?: number, endLine?: number,
-): Promise<{ totals: UsageTotals; totalLines: number }>;

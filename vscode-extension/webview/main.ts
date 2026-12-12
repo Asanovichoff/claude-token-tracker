@@ -10,8 +10,9 @@ declare function acquireVsCodeApi(): {
 interface ProjectRow { project_path: string; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; }
 interface DayRow { date: string; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; projects: number; }
 interface AllTimeRow { input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; projects: number; }
-interface ModelRow { model: string | null; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; }
-interface LiveCounts { sessionId: string; inputTokens: number; outputTokens: number; cacheCreateTokens: number; cacheReadTokens: number; costUsd: number; model: string | null; turnCount: number; }
+interface ModelRow { model: string | null; input: number; output: number; cache_create: number; cache_read: number; cost: number; sessions: number; calls?: number; }
+interface LiveModel { model: string; input: number; output: number; cacheCreate: number; cacheRead: number; cost: number; calls: number; source: 'counted' | 'claude-code'; }
+interface LiveCounts { sessionId: string; inputTokens: number; outputTokens: number; cacheCreateTokens: number; cacheReadTokens: number; costUsd: number; model: string | null; turnCount: number; models?: LiveModel[]; }
 interface DashboardData { today: ProjectRow[]; week: DayRow[]; allTime: AllTimeRow | undefined; topProjects: ProjectRow[]; byModel: ModelRow[]; todayDate: string; }
 
 const vscodeApi = acquireVsCodeApi();
@@ -68,6 +69,10 @@ function renderContent(): void {
   const content = document.getElementById('content')!;
   content.innerHTML = '';
 
+  if (activeTab === 'session') {
+    content.append(renderSession());
+    return;
+  }
   if (!dashboard) {
     content.append(e('div', { class: 'empty' }, ['Loading…']));
     return;
@@ -126,6 +131,65 @@ function projectTable(rows: ProjectRow[]): HTMLElement {
   const container = document.createElement('div');
   container.append(table);
   return container;
+}
+
+function shortModel(m: string): string {
+  return m.replace(/^claude-/, '');
+}
+
+// The session the status bar follows, per model, from live data.
+function renderSession(): HTMLElement {
+  const wrap = document.createElement('div');
+  const models = live?.models ?? [];
+  if (!live || models.length === 0) {
+    wrap.append(e('div', { class: 'section-title' }, ['Current session']));
+    wrap.append(e('div', { class: 'empty' }, ['No Claude Code activity in the followed session yet.']));
+    return wrap;
+  }
+  wrap.append(e('div', { class: 'section-title', title: live.sessionId }, [`Session ${live.sessionId.slice(0, 8)}…`]));
+
+  const thead = e('thead', {}, [
+    e('tr', {}, [
+      e('th', {}, ['Model']),
+      e('th', {}, ['Calls']),
+      e('th', {}, ['Input']),
+      e('th', {}, ['Output']),
+      e('th', {}, ['Cache']),
+      e('th', { class: 'cost' }, ['Cost']),
+    ]),
+  ]);
+  const tbody = document.createElement('tbody');
+  let anyReported = false;
+  for (const m of models) {
+    const reported = m.source === 'claude-code';
+    anyReported ||= reported;
+    tbody.append(e('tr', {}, [
+      e('td', { title: m.model }, [shortModel(m.model) + (reported ? ' *' : '')]),
+      e('td', {}, [m.calls ? `${m.calls}` : '—']),
+      e('td', {}, [fmtT(m.input + m.cacheRead + m.cacheCreate)]),
+      e('td', {}, [fmtT(m.output)]),
+      e('td', { title: `read ${m.cacheRead} · write ${m.cacheCreate}` }, [fmtT(m.cacheRead)]),
+      e('td', { class: 'cost' }, [fmtC(m.cost)]),
+    ]));
+  }
+  if (models.length > 1) {
+    tbody.append(e('tr', { class: 'total-row' }, [
+      e('td', {}, ['TOTAL']),
+      e('td', {}, [`${live.turnCount}`]),
+      e('td', {}, [fmtT(live.inputTokens + live.cacheReadTokens + live.cacheCreateTokens)]),
+      e('td', {}, [fmtT(live.outputTokens)]),
+      e('td', {}, [fmtT(live.cacheReadTokens)]),
+      e('td', { class: 'cost' }, [fmtC(live.costUsd)]),
+    ]));
+  }
+  const table = e('table', {});
+  table.append(thead, tbody);
+  wrap.append(table);
+
+  const notes = ['Input includes cached input (reads and writes). Includes subagents and logged background calls.'];
+  if (anyReported) notes.push('* From Claude Code\'s own running totals, which also cover calls not written to any log (e.g. session titles).');
+  for (const n of notes) wrap.append(e('div', { class: 'note' }, [n]));
+  return wrap;
 }
 
 function renderToday(d: DashboardData): HTMLElement {
@@ -281,6 +345,7 @@ window.addEventListener('message', (event: MessageEvent<{ type: string; data?: D
     live = msg.counts;
     saveState();
     renderLiveBar();
+    if (activeTab === 'session') renderContent();
   }
 });
 

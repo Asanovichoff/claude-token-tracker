@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { TRACKER_DIR } from './paths';
 import { DatabaseSync } from 'node:sqlite';
-import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel, backfillCosts, hasUnknownCosts } from './db';
+import { openDB, queryByDate, queryRange, queryAllTime, queryTopProjects, queryAllByModel, rebuildSessions, needsRebuild } from './db';
 import { SessionIndex } from './sessionDiscovery';
 import { TranscriptWatcher, LiveTokenCounts } from './transcriptWatcher';
 import { ensureHookRegistered } from './hookManager';
@@ -149,7 +149,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     if (session.transcriptPath !== currentTranscript) {
       currentTranscript = session.transcriptPath;
-      watcher.start(session.transcriptPath, 0, session.sessionId);
+      watcher.start(session.transcriptPath, session.sessionId);
     }
     diag();
   }
@@ -185,23 +185,23 @@ export function activate(context: vscode.ExtensionContext): void {
     { dispose: () => { try { db.close(); } catch {} } },
   );
 
-  // Fill in costs for sessions recorded before per-message costs were stored
-  // (or by an older hook). Reads transcripts, so it runs in the background.
-  let backfilling = false;
-  function maybeBackfill(): void {
-    if (backfilling || !hasUnknownCosts(db)) return;
-    backfilling = true;
-    backfillCosts(db)
-      .then(n => { if (n) { log.info(`Filled in costs for ${n} session(s)`); refreshPanel(); } })
-      .catch(err => log.warn(`Cost backfill failed: ${err}`))
-      .finally(() => { backfilling = false; });
+  // Rebuild sessions recorded by older versions (per-model usage, costs).
+  // Reads transcripts, so it runs in the background.
+  let rebuilding = false;
+  function maybeRebuild(): void {
+    if (rebuilding || !needsRebuild(db)) return;
+    rebuilding = true;
+    rebuildSessions(db)
+      .then(n => { if (n) { log.info(`Rebuilt ${n} session(s) recorded by an older version`); refreshPanel(); } })
+      .catch(err => log.warn(`Session rebuild failed: ${err}`))
+      .finally(() => { rebuilding = false; });
   }
 
   // Initial load
   rebuildIndex();
   refreshSession();
   refreshPanel();
-  maybeBackfill();
+  maybeRebuild();
 
 
   // Refresh the panel soon after the Stop hook writes to the DB (after every turn)
@@ -220,7 +220,7 @@ export function activate(context: vscode.ExtensionContext): void {
     index?.rescan();
     refreshSession();
     refreshPanel();
-    maybeBackfill();
+    maybeRebuild();
   }, 30_000);
   context.subscriptions.push({ dispose: () => clearInterval(dbPollTimer) });
 }

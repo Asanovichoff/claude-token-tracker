@@ -40,15 +40,23 @@ export class TokenStatusBar implements vscode.Disposable {
       default:       this.item.text = `$(chip) ${tokStr} · ${costStr}`; break;
     }
 
-    this.item.tooltip = [
-      `Claude Token Tracker — current session`,
-      `Input:      ${fmtTokens(counts.inputTokens)}`,
-      `Output:     ${fmtTokens(counts.outputTokens)}`,
-      `Cache read: ${fmtTokens(counts.cacheReadTokens)}`,
-      `Cache write: ${fmtTokens(counts.cacheCreateTokens)}`,
-      `Cost (API-equivalent): ${fmtCost(counts.costUsd)}`,
-      counts.model ? `Model: ${counts.model}` : '',
-    ].filter(Boolean).join('\n');
+    const lines = [
+      'Claude Token Tracker — current session (API-equivalent cost)',
+      `Input: ${fmtTokens(counts.inputTokens)} · Cache read: ${fmtTokens(counts.cacheReadTokens)} · Cache write: ${fmtTokens(counts.cacheCreateTokens)}`,
+      `Output: ${fmtTokens(counts.outputTokens)} · Cost: ${fmtCost(counts.costUsd)}`,
+    ];
+    if (counts.models.length) {
+      lines.push('', 'By model:');
+      for (const m of counts.models) {
+        const calls = m.calls ? `${m.calls} call${m.calls === 1 ? '' : 's'}` : 'background';
+        const mark = m.source === 'claude-code' ? ' *' : '';
+        lines.push(`  ${m.model.replace(/^claude-/, '')}${mark}: ${fmtCost(m.cost)} · ${fmtTokens(m.output)} out · ${calls}`);
+      }
+      if (counts.models.some(m => m.source === 'claude-code')) {
+        lines.push('', "* Claude Code's own totals (include calls not logged in transcripts)");
+      }
+    }
+    this.item.tooltip = lines.join('\n');
   }
 
   dispose(): void {

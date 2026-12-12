@@ -66,7 +66,7 @@ claude-tokens --by-model --cost           # per-model spend totals
 
 ### Session replay
 
-After a session ends, you can see a per-turn token breakdown to debug why a session was expensive:
+After a session ends, you can see a per-call breakdown (with each call's model and cost, then the whole session by model) to debug why a session was expensive:
 
 ```bash
 # List sessions for a project — the REPLAY column shows which ones support replay
@@ -177,7 +177,16 @@ A newer model the table doesn't know yet is priced like the newest known model o
 
 Sessions recorded by older versions, before costs were stored, are filled in automatically the next time you run `claude-tokens` (or the extension starts): from the session's transcript when it still exists, otherwise estimated from its token totals.
 
-Claude Code's own background calls and subagent conversations are not part of the main transcript, so they aren't counted.
+## Per-model usage
+
+Every session is broken down by model, the way Claude Code's own `/cost` does. After each turn the hook recounts the whole session from every file Claude Code writes for it:
+
+- the main transcript (`~/.claude/projects/<project>/<session>.jsonl`), so a session that switches models (`/model`) is split correctly;
+- subagent transcripts and background-call logs (such as conversation compaction) in `~/.claude/projects/<project>/<session>/subagents/`.
+
+Some calls, such as generating session titles, are written to no log. Claude Code keeps its own running per-model totals in the transcript (`cost-state` entries), which cover them. For each model the tracker uses whichever is larger: Claude Code's totals when they include unlogged calls, or its own exact count when those totals lag behind the latest turns. Rows that come from Claude Code's totals are marked `*`. `cost-state` is an internal Claude Code format; if it changes, the tracker falls back to its exact count.
+
+`claude-tokens --by-model` totals each model across all sessions; `project` shows each session's models (e.g. `opus-5-5 +1`, and the full list in `--json`); `replay` ends with a whole-session table by model.
 
 ---
 
@@ -239,6 +248,8 @@ All data is local. The SQLite database stores per-session rows with:
 | `cost_usd` | Estimated USD cost, summed per API response |
 | `transcript_path` | Path to session JSONL (used by `replay`) |
 
+The model and token columns of `sessions` hold totals over all models (`model` is the most expensive one). A second table, `session_models`, holds each session's usage per model, with the number of API calls and a `source`: `counted`, `claude-code` (Claude Code's own totals) or `estimate` (a session recorded by an older version whose transcript is gone).
+
 ---
 
 ## Project structure
@@ -249,13 +260,15 @@ claude-token-tracker/
 ├── uninstall.sh          # cleanup
 ├── bin/tokens.js         # claude-tokens CLI
 ├── shared/               # used by both the CLI and the VSCode extension
+│   ├── stop-hook.js      # Stop hook: recompute the session → write DB
+│   ├── session.js        # whole-session, per-model usage from all session files
+│   ├── db.js             # SQLite schema, rebuild of old sessions, queries
 │   ├── pricing.js        # per-model rates + per-response cost
-│   └── usage.js          # transcript parsing (tokens + cost per response)
+│   └── usage.js          # per-call usage (for replay)
 ├── src/
-│   ├── hook.js           # Stop hook handler (reads transcript → writes DB)
-│   ├── db.js             # SQLite schema + query helpers
+│   ├── hook.js           # CLI entry point for the Stop hook
+│   ├── db.js             # re-exports shared/db.js
 │   ├── stats.js          # formatted output + JSON serialization
-│   ├── paths.js          # DB path constants
 │   └── install-hook.js   # safe settings.json merger
 └── vscode-extension/     # VSCode / Cursor extension
 ```
